@@ -24,7 +24,7 @@ spicetify config extensions spicy-ko2.js
 spicetify apply
 ```
 
-Restart Spotify, then open **Spicy Lyrics translation settings** from the profile menu.
+Restart Spotify, then open **Honey translation settings** from the profile menu.
 
 To update, replace the file and run `spicetify apply`. To remove:
 

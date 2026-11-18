@@ -1,6 +1,6 @@
 // NAME: Spicy Lyrics Korean Translation
 // AUTHOR: spicy-ko2 contributors
-// VERSION: 1.26.2
+// VERSION: 1.26.3
 // LICENSE: MIT
 // DESCRIPTION: An unofficial extension that shows a Korean translation under Spicy Lyrics lyrics. It uses Google Translate and AI engines (Gemini, Claude, OpenAI-compatible services); you can add and edit several AI engines, and each engine can hold several API keys. Supports engine priority, translation style, per-song saved translations and manual edits, re-translation, credit translation, lyric spacing, a settings window in the profile menu, and export/import. All engines are off at first, so you must turn one on in the settings window before anything is translated.
 
@@ -16,7 +16,7 @@
   }
 
   // ───────────────────────── Constants ─────────────────────────
-  const VERSION = '1.26.2'; // Must match the header VERSION
+  const VERSION = '1.26.3'; // Must match the header VERSION
   const LS_SETTINGS = 'spicy_ko2_settings';
   const LS_KEY = 'spicy_ko2_gemini_key'; // Legacy: before 2.10 the Gemini key was kept separately; moved to the per-engine store on first run
   const LS_USAGE = 'spicy_ko2_usage'; // Today's usage (this computer only, never exported)
@@ -2462,7 +2462,7 @@ ${lines.map((l, i) => `[${i}] ${l}`).join('\n')}
     style = normStyle(style) || curStyle();
     const cx = style === 'context';
     const n = chunk.length;
-    const exPairs = cx ? EXAMPLE_CONTEXT : isShort(style) ? [] : exPairsOf(EXAMPLE_SRC, EXAMPLE_KO[style]); // The test styles have no examples (zero-shot, like ivLyrics)
+    const exPairs = cx ? EXAMPLE_CONTEXT : isShort(style) ? [] : exPairsOf(EXAMPLE_SRC, EXAMPLE_KO[style]); // The test styles have no examples (zero-shot)
     const system = style === 'context2' ? `You translate song lyrics into Korean subtitles for listeners reading along as the song plays.
 
 STYLE: ${STYLE_INSTR.context2}
@@ -3653,7 +3653,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   }
 
   // Engine: DeepL.
-  // Translation-only, needs a key (no styles, no review). DeepL's servers refuse requests straight from a page (CORS), so every request goes through a relay: the Spicetify public relay by default (as ivLyrics and SpicyLyricTranslator do) or the user's own address.
+  // Translation-only, needs a key (no styles, no review). DeepL's servers refuse requests straight from a page (CORS), so every request goes through a relay: the Spicetify public relay by default or the user's own address.
   // Safety:
   // - Off until the user agrees to the relay notice (S.deepl.ok) and enters a key; nothing is sent before
   // - The relay is asked only for the two DeepL addresses below; only lyric lines are sent (no title, artist or song info)
@@ -9049,8 +9049,8 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       regen.classList.toggle('main', !working && (!hasSaved || viewOnly)); // The main action (translate) is green; Retranslate is the quiet gray
       regen.dataset.tip = hasSaved && !working ? 'Translate this song again from scratch. Lines you edited stay as they are' : '';
       // Can be deleted only when a stored translation exists
-      nowMenu.refresh();
       delNow.disabled = runs.has(uri) || !(savedInfo.uri === uri && savedInfo.rev === dbRev && savedInfo.text);
+      nowMenu.refresh(); // After delNow: the menu reads its enabled state
       if (delNow.disabled && delNow.classList.contains('armed')) delNowReset();
       const fx = savedInfo.uri === uri && savedInfo.rev === dbRev ? savedInfo.fixes : 0;
       fixLink.hidden = !fx || runs.has(uri);
