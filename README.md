@@ -4,7 +4,21 @@ A [Spicetify](https://spicetify.app) extension that shows a translation under ea
 
 Unofficial; not affiliated with Spicy Lyrics, Spicetify or Spotify.
 
-![Lyrics with a Korean translation under each line, and the settings panel](preview.png)
+![Japanese lyrics with a Korean translation under each line, and the settings panel](preview.png)
+
+## Get started
+
+1. **Install** spicy-ko2 from Spicetify Marketplace, or [by hand](https://github.com/HHHHRRRRRR/spicy-ko2-translate#install). You need [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) too.
+2. Open **spicy-ko2 settings** from the Spotify profile menu.
+3. Open **Engines** and turn one on. Google Translate needs no key. Every engine is off at first, and nothing is translated until you do this.
+4. Choose your **Translation language**.
+5. Play a song, open Spicy Lyrics and press the translate button (文A).
+
+**Tips**
+
+- Shift + click the translate button to open the settings.
+- Turn on **Keep translating the next songs** to translate every song without pressing the button.
+- If a translation reads oddly, press **Retranslate**, try another style, or edit the line yourself.
 
 ## Features
 
@@ -12,7 +26,7 @@ Unofficial; not affiliated with Spicy Lyrics, Spicetify or Spotify.
 - **Your choice of engine:**
   - Google Translate, no key needed
   - AI with your own API key: Gemini, Claude, or any OpenAI-compatible service (OpenAI, OpenRouter, Groq, DeepSeek, Mistral, xAI, Ollama, LM Studio and others)
-  - DeepL with your own API key, through a relay server (see [Privacy](#privacy))
+  - DeepL with your own API key, through a relay server (see Privacy below)
 - **Fallback:** add several engines and several keys per engine. When one fails or reaches its limit, the next one takes over.
 - **Saved translations:** a translated song is not requested again. You can edit a line, retranslate a single line, and export or import your lyrics.
 - **Optional review:** a second AI pass that fixes awkward lines.
@@ -28,11 +42,13 @@ You need [Spicetify](https://spicetify.app/docs/getting-started) and [Spicy Lyri
 1. Open [Spicetify Marketplace](https://github.com/spicetify/marketplace) in Spotify and go to **Extensions**.
 2. Search for **spicy-ko2** and install it. If it isn't listed, sort by **Newest** or scroll down: the search only covers what has been loaded.
 
+New versions arrive on their own when you restart Spotify; this can take a while after a release. To remove it, press **Remove** in Marketplace.
+
 Use only one way to install. If you installed the file by hand before, remove it first (see below).
 
 ### Manual
 
-Download `spicy-ko2.js` from this repository, then run the commands in the folder you saved it to.
+Download `spicy-ko2.js` from [the repository](https://github.com/HHHHRRRRRR/spicy-ko2-translate), then run the commands in the folder you saved it to.
 
 **Windows (PowerShell)**
 
@@ -56,15 +72,6 @@ To update, replace the file and run `spicetify apply` again. To remove a manual 
 spicetify config extensions spicy-ko2.js-
 spicetify apply
 ```
-
-## Usage
-
-1. Open **spicy-ko2 settings** from the Spotify profile menu.
-2. Open **Engines** and turn one on. Every engine is off at first, and nothing is translated until you do this.
-3. Choose your **Translation language**.
-4. Play a song, open Spicy Lyrics and press the translate button (文A).
-
-Shift + click the translate button to open the settings. To translate every song without pressing the button, turn on **Keep translating the next songs**.
 
 ## Privacy
 
@@ -94,4 +101,4 @@ This extension has no server of its own and collects no usage data. Lyrics go on
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/HHHHRRRRRR/spicy-ko2-translate/blob/main/LICENSE)
