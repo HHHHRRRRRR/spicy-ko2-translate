@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.38.0 - 2026-12-27
+
+- Korean translations are asked to read more naturally
+- In fullscreen, the "Translating" notice is now at the bottom
+
 ## 1.37.1 - 2026-12-27
 
 - Notices now use the name "spicy-ko2 translate"

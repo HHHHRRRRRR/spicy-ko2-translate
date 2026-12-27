@@ -1,6 +1,6 @@
 // NAME: spicy-ko2
 // AUTHOR: spicy-ko2 contributors
-// VERSION: 1.37.1
+// VERSION: 1.38.0
 // LICENSE: MIT
 // DESCRIPTION: An unofficial extension that shows a translation under Spicy Lyrics lyrics (Korean, English, Japanese, Spanish or Portuguese). It uses Google Translate and AI engines (Gemini, Claude, OpenAI-compatible services); you can add and edit several AI engines, and each engine can hold several API keys. Supports engine priority, translation style, per-song saved translations and manual edits, re-translation, credit translation, lyric spacing, a settings window in the profile menu, and export/import. All engines are off at first, so you must turn one on in the settings window before anything is translated.
 
@@ -16,7 +16,7 @@
   }
 
   // ───────────────────────── Constants ─────────────────────────
-  const VERSION = '1.37.1'; // Must match the header VERSION
+  const VERSION = '1.38.0'; // Must match the header VERSION
   const LS_SETTINGS = 'spicy_ko2_settings';
   const LS_KEY = 'spicy_ko2_gemini_key'; // Legacy: before 2.10 the Gemini key was kept separately; moved to the per-engine store on first run
   const LS_USAGE = 'spicy_ko2_usage'; // Today's usage (this computer only, never exported)
@@ -73,7 +73,7 @@
   // 반말 is only the tie-breaker, because free and literal send chunks at the same time and each would otherwise pick its own register. One rule list serves first translation, re-translation and review.
   const STYLE_INSTR = {
     context:
-      'Faithful and plain. Work out from the whole song what each line refers to and write that meaning so it is clear on first read. A line that already makes sense word for word is translated as it is, not explained. For wordplay, carry over the joke or what it means, not the words.',
+      "Faithful and plain. Work out from the whole song what each line refers to and write that meaning so it is clear on first read. Say it the way a Korean speaker would say the same thing in that situation. Reword wherever the original's wording would sound stiff or unclear in Korean, idioms and slang included. A line that is already plain stays plain: neither explain it nor replace it with what it implies. For wordplay, carry over the joke or what it means, not the words.",
     free:
       "It should sound as if written for a Korean song. Keep each line's meaning, mood, images and formality. Replace idioms and slang with Korean expressions of the same meaning and strength, and keep metaphors as images instead of explaining them.",
     literal:
@@ -85,12 +85,13 @@
     : 'Write natural spoken Korean, never translationese (번역투): no passives, noun-heavy phrasing or bookish forms copied from the original\'s grammar.');
   // All styles translate only that line's content: translations are stored per source line, so content shifting to a neighbouring line would desync repeated lines
   const rulesKo = style => [
-    "Never add, drop or invent meaning, and keep every line's content on its own line. Keep lines short enough to read while sung: cut filler (also a line-opening connective that carries nothing), never meaning.",
+    "Never add, drop or invent meaning, and keep every line's content on its own line. Keep lines short enough to read while sung: cut filler (also a line-opening connective that carries nothing), never meaning."
+      + (style === 'literal' ? '' : ' Particles, endings and a word for whose something is, where Korean needs them to read clearly, are not added meaning.'),
     "Register: follow the original's tone and who is being addressed; where it gives no sign, use 반말. Keep one register for the whole song.",
     style === 'literal'
       ? 'Pronouns: keep the ones the original states wherever Korean grammar allows, and add none.'
       : 'Pronouns: leave out subjects and objects where Korean would, but keep one that carries contrast or shows whose something is.',
-    'A line cut off mid-sentence becomes a natural Korean piece ending in a connective or a noun phrase, never a dangling particle.',
+    'A line cut off mid-sentence becomes a natural Korean piece that makes sense when read by itself and leads into the next line: a complete clause, a connective ending or a noun phrase, whichever reads best, never a dangling particle.',
     'Every line must be real Korean: no original text left in, no romanization, and no foreign words merely spelled by sound in Hangul. Translate greetings, terms of address and exclamations that mean something by their meaning.',
     'Write by sound only names, loanwords Koreans really use, and sound words (keep their length and number of repeats). A name whose words matter to the line is translated instead. Common abbreviations stay in Latin letters.',
     'Amounts, times, dates and years in Arabic digits with Korean units; small counts in native Korean words.',
@@ -2672,7 +2673,7 @@ Check the Korean (KO) of each numbered line in <review> against its original (SR
     ? `Write correct, readable ${L} that stays close to the original.`
     : `Write natural spoken ${L}, never translationese: no word-for-word idioms and no phrasing copied from the original's grammar.`);
   const STYLE_INSTR_G = (L, k) => ({
-    context: STYLE_INSTR.context,
+    context: 'Faithful and plain. Work out from the whole song what each line refers to and write that meaning so it is clear on first read. A line that already makes sense word for word is translated as it is, not explained. For wordplay, carry over the joke or what it means, not the words.',
     free: `It should sound as if written for a song in ${L}. Keep each line's meaning, mood, images and formality. Replace idioms and slang with ${L} expressions of the same meaning and strength, and keep metaphors as images instead of explaining them.`,
     literal: `Follow the original's words, order, images and even its ambiguity. Change only what ${L} grammar needs. Give slang and idioms a ${L} counterpart of the same strength. Where natural ${L} and the original pull apart, follow the original.`
   })[k] || '';
@@ -4402,8 +4403,14 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       mask-composite: exclude;
     }
     #SpicyLyricsNPVCard .CardControl.sko-cc.on svg { opacity: 0; }
-    /* Fullscreen / Cinema View (Spicy 6.5+): "Up Next" and the pinned credits take the bottom of the lyrics column, so the translating indicator and failure notice move to the top */
-    #SpicyLyricsPage.Fullscreen .LyricsContainer > :is(.sko-status, .sko-note) { top: 1.1rem; bottom: auto; }
+    /* Fullscreen / Cinema View: at the bottom like everywhere else (1.38.0), but just above Spicy's pinned credits and "Up Next" while they are there.
+       Spicy measures both on .LyricsContainer: --SL-PinnedCreditsHeight (the rows sit 24px up) and, with .NextUpRoom, --SL-NextUpRoom.
+       NextUp.ts: room = height of Up Next's top + 24 - 16 (or + 24 - (credits + 32) with pinned credits); the sums below undo that and leave a 12px gap */
+    #SpicyLyricsPage .LyricsContainer.HasPinnedCredits > :is(.sko-status, .sko-note) { bottom: calc(var(--SL-PinnedCreditsHeight, 0px) + 36px); }
+    #SpicyLyricsPage.Fullscreen .LyricsContainer.NextUpRoom > :is(.sko-status, .sko-note) { bottom: calc(var(--SL-NextUpRoom, 0px) + 4px); }
+    #SpicyLyricsPage.Fullscreen .LyricsContainer.NextUpRoom.HasPinnedCredits > :is(.sko-status, .sko-note) { bottom: calc(var(--SL-NextUpRoom, 0px) + var(--SL-PinnedCreditsHeight, 0px) + 20px); }
+    /* Now Bar on the right: Spicy's Lyrics / Queue switch and "scroll to active" button use the bottom left corner */
+    #SpicyLyricsPage.Fullscreen.NowBarSide__Right:not(.CompactMode, .ForcedCompactMode) .LyricsContainer > :is(.sko-status, .sko-note) { left: auto; right: 1.25rem; }
     /* PiP: Spicy's PiP layers (controls, drag area) can sit over the button; keep it on top, clickable and out of the window drag area */
     .spicy-pip-wrapper .sko-btn, .spicy-pip-wrapper .sko-note.sko-click { z-index: 1000 !important; pointer-events: auto !important; -webkit-app-region: no-drag !important; }
     /* New PiP with Spicy's bottom player dock (Exp_PopupDock): on mouse move the dock rises over the bottom of the lyrics area by --PD_Reserve and takes the clicks there.
