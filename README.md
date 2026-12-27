@@ -76,6 +76,11 @@ This extension has no server of its own and collects no usage data. Lyrics go on
 - Translation quality depends on the model you choose.
 - Spicy Lyrics updates can affect how translations are shown. The automated tests use the styles and code of Spicy Lyrics 6.6.10.
 
+## Contributors
+
+- [HHHHRRRRRR](https://github.com/HHHHRRRRRR)
+- [Claude](https://claude.com) (AI, by Anthropic)
+
 ## License
 
 [MIT](LICENSE)
