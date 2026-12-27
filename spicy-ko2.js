@@ -1,8 +1,8 @@
-// NAME: Spicy Lyrics Korean Translation
+// NAME: spicy-ko2
 // AUTHOR: spicy-ko2 contributors
-// VERSION: 1.26.3
+// VERSION: 1.37.0
 // LICENSE: MIT
-// DESCRIPTION: An unofficial extension that shows a Korean translation under Spicy Lyrics lyrics. It uses Google Translate and AI engines (Gemini, Claude, OpenAI-compatible services); you can add and edit several AI engines, and each engine can hold several API keys. Supports engine priority, translation style, per-song saved translations and manual edits, re-translation, credit translation, lyric spacing, a settings window in the profile menu, and export/import. All engines are off at first, so you must turn one on in the settings window before anything is translated.
+// DESCRIPTION: An unofficial extension that shows a translation under Spicy Lyrics lyrics (Korean, English, Japanese, Spanish or Portuguese). It uses Google Translate and AI engines (Gemini, Claude, OpenAI-compatible services); you can add and edit several AI engines, and each engine can hold several API keys. Supports engine priority, translation style, per-song saved translations and manual edits, re-translation, credit translation, lyric spacing, a settings window in the profile menu, and export/import. All engines are off at first, so you must turn one on in the settings window before anything is translated.
 
 (async function spicyKo2() {
   'use strict';
@@ -16,7 +16,7 @@
   }
 
   // ───────────────────────── Constants ─────────────────────────
-  const VERSION = '1.26.3'; // Must match the header VERSION
+  const VERSION = '1.37.0'; // Must match the header VERSION
   const LS_SETTINGS = 'spicy_ko2_settings';
   const LS_KEY = 'spicy_ko2_gemini_key'; // Legacy: before 2.10 the Gemini key was kept separately; moved to the per-engine store on first run
   const LS_USAGE = 'spicy_ko2_usage'; // Today's usage (this computer only, never exported)
@@ -57,353 +57,60 @@
   SERVICES.forEach(v => { SVC[v.id] = v; });
   const MAX_AI = 50; // Safety cap for settings / backup files
   // Translation styles, in settings-window order. context (default): whole-song context; free: reads like a Korean song; literal: close to the source
-  const STYLES = { context: 'Context', free: 'Free', literal: 'Literal', test1: 'Test 1', test2: 'Test 2', context2: 'Context v2' };
-  // Test styles: context with a trimmed prompt and song notes (Korean only; elsewhere they act as context).
-  // Test 1 = the 1.12 prompt, test 2 = the 1.13 prompt
-  const isTest = k => k === 'test1' || k === 'test2';
-  // Context v2: shortest prompt, written from scratch (Korean only; elsewhere same as context)
-  const isShort = k => isTest(k) || k === 'context2';
-  const baseStyle = k => (isShort(k) ? 'context' : k);
-  // Old style ids (apple, natural, adaptive) → current ids; converted when read from settings, records and backups
-  const STYLE_OLD = { apple: 'context', natural: 'free', adaptive: 'free', test: 'test2' };
+  const STYLES = { context: 'Context', free: 'Free', literal: 'Literal' };
+  // Old style ids (test, test1, test2, context2: trial styles removed in 1.32.0) → current ids; converted when read from settings, records and backups
+  const STYLE_OLD = { apple: 'context', natural: 'free', adaptive: 'free', test: 'context', test1: 'context', test2: 'context', context2: 'context' };
   const normStyle = k => (STYLES[k] ? k : STYLE_OLD[k] || '');
   const styleName = k => STYLES[normStyle(k)] || '';
   // One-line style descriptions for the settings window
   const STYLE_INFO = {
     context: { short: 'Reads the whole song and conveys what lines really mean, in plain words.' },
     free: { short: 'Rewritten naturally, the way a Korean song lyric would read.' },
-    literal: { short: 'Keeps the original words and expressions as much as possible.' },
-    test1: { short: 'Test 1: Context with a shorter prompt that first writes notes on the whole song (speaker, key words, wordplay).' },
-    test2: { short: 'Test 2: Test 1 trimmed further, with fewer tokens (rules merged, lyrics sent once).' },
-    context2: { short: 'Context v2: a new, very short prompt that keeps only plain spoken Korean and the whole-song context.' }
+    literal: { short: 'Keeps the original words and expressions as much as possible.' }
   };
-  // Style instruction given to the AI (English prompt)
-  const CONTEXT_INSTR =
-    "Faithful, plain spoken Korean (casual 반말) in the manner of professionally produced Korean lyric subtitles. Work out from the whole song what each line actually points to (an emoji in a text message, a slang term, a nickname, a joke) and write that meaning so it lands on first read, adding the small words Korean needs. Reword where a word-for-word version would not make sense (idioms, slang, wordplay), but never add meaning the original does not have, and keep what each line says on that line.";
-  // Tests 1 and 2 share one instruction
-  const TEST_INSTR = 'Faithful, plain spoken Korean (casual 반말) like professionally produced Korean lyric subtitles. Work out from the whole song what each line actually means and write it so it lands on first read. Reword only where word for word would not make sense; never add meaning, and keep what each line says on that line.';
-  // Style instructions, shared by first translation, single-line re-translation and review.
-  // All three translate only that line's content: translations are stored per source line, so content shifting to a neighbouring line would desync repeated lines
+  // Korean prompts (rewritten in 1.34.0 to about a third of the tokens): principles only, no word pairs and no example lines,
+  // because pairs and examples cost tokens and pull every song toward them. Neutral on purpose (1.34.1): no default genre, tone or kind of lyric.
+  // 반말 is only the tie-breaker, because free and literal send chunks at the same time and each would otherwise pick its own register. One rule list serves first translation, re-translation and review.
   const STYLE_INSTR = {
-    context: CONTEXT_INSTR,
-    test1: TEST_INSTR,
-    test2: TEST_INSTR,
-    context2: 'Natural spoken Korean that reads like professional lyric subtitles and lands on first read, in everyday words a listener knows at once, never stiff written vocabulary. Use the whole song to understand each line, then say what the line means: add nothing, drop nothing.',
+    context:
+      'Faithful and plain. Work out from the whole song what each line refers to and write that meaning so it is clear on first read. A line that already makes sense word for word is translated as it is, not explained. For wordplay, carry over the joke or what it means, not the words.',
     free:
-      'Aim for Korean that sounds as if it had been written for a Korean song. Keep what each line says, its mood, its images and how formal it is, without adding or dropping meaning. Where an idiom or figure of speech would sound strange word for word, use a Korean expression that means the same thing. Keep what each line says on that line: never move content to a neighbouring line (a line that stops mid-sentence follows the rule for such lines below).',
+      "It should sound as if written for a Korean song. Keep each line's meaning, mood, images and formality. Replace idioms and slang with Korean expressions of the same meaning and strength, and keep metaphors as images instead of explaining them.",
     literal:
-      'Follow the original closely: its words, their order, its images and metaphors, even its ambiguity. Change only what Korean grammar needs for the line to read correctly, and keep what each line says on that line. Where natural-sounding Korean and the original pull apart, follow the original.'
+      "Follow the original's words, order, images and even its ambiguity. Change only what Korean grammar needs. Give slang and idioms a Korean counterpart of the same strength. Where natural Korean and the original pull apart, follow the original."
   };
-  // Sample sentences for the settings comparison and prompt examples; written for this extension, not real lyrics.
-  // They follow the rules below (one line's content per line, 내/네 for 나의/너의, question marks kept, literal keeps pronouns)
-  const EXAMPLE_SRC = ['Your laugh still echoes in this empty kitchen', "I didn't know the last bus", 'would leave without me tonight', 'Are you okay?', 'Ooh, yeah yeah'];
-  const EXAMPLE_KO = {
-    context: ['텅 빈 이 부엌엔 아직 네 웃음소리가 울려', '몰랐어, 막차가', '오늘 밤 날 두고 떠날 줄은', '괜찮아?', '우, 예 예'],
-    free: ['네 웃음소리가 아직 빈 부엌을 채워', '미처 몰랐어, 막차가', '오늘 밤 날 두고 가 버릴 줄은', '괜찮아?', '우, 예 예'],
-    literal: ['네 웃음은 여전히 이 텅 빈 부엌에 메아리쳐', '난 몰랐어 마지막 버스가', '오늘 밤 나 없이 떠날 거라는 걸', '너 괜찮아?', '우, 예 예']
-  };
-  // Korean translation rules: shared by all styles (tone, pronouns, cut-off lines, names, numbers, profanity, length) plus per-style rules.
-  // Shared by first translation, re-translation and review. Examples are written for this extension; no real lyrics or translations are copied.
-  // Pronouns: literal keeps them, context and free drop them as Korean does
-  const PRONOUN_KO = {
-    literal: 'Pronouns: keep the pronouns the original states (난/내가/날/내 for I/me/my, 넌/네가/널/네 for you/your, 우리) wherever Korean grammar can take them, and do not add new ones.',
-    other: 'Pronouns: leave out subjects and objects where Korean naturally would (I swear → 맹세코, call me → 전화해) and never put one in every line, but keep a pronoun that carries contrast or emphasis (난 달라, 너만). Keep 내/네/우리 where whose it is matters (네 사진, 내 생일), and add them when the context makes it clear even if the original leaves it out (a line "left the flowers on the doorstep" sung to a lover → "네 집 문 앞에 꽃을 두고 왔어").'
-  };
-  const PRONOUN_KO_ALL = 'Write 내/네, never 나의/너의. For she and he use 그녀 and 그, or 걔 when the singer talks casually about someone. 당신 and 그대 only in the soft register above.';
-  const rulesKoCommon = style => [
-    'Register: casual 반말 by default, with plain spoken endings (~해, ~야, ~거야, ~잖아, ~지, ~겠어). Use the softer 그대/당신 and gentle ~요 endings only when the original is clearly formal or poetic, or is a jazz standard, a classic soul or love ballad, or a musical-theatre song; use polite endings (~요, ~니다) when the singer speaks to an audience or an elder. When unsure, stay casual. Keep one register for the whole song.',
-    (style === 'literal' ? PRONOUN_KO.literal : PRONOUN_KO.other) + ' ' + PRONOUN_KO_ALL,
-    'A line that stops mid-sentence: make it a natural Korean piece of that sentence. You may complete it with the word the next line supplies, or end it with a connective (~는데, ~고, ~면, ~지만) or a noun phrase so the next line continues it ("We used to drive along the" / "river every Sunday" → "우린 늘 드라이브했지" / "일요일마다 강을 따라"). Never leave a dangling particle.',
-    'Names: write people, places and brands in Korean letters as they sound (뉴욕, 헤네시, 구찌), the same way every time. A name whose words matter to the line is translated (Lonely Avenue → 외로운 거리). Ordinary abbreviations Koreans read letter by letter stay as they are (DNA, VIP, CEO).',
-    'Numbers: amounts, prices, times, dates, years and lengths of time in Arabic digits with Korean units (100달러, 3만 달러, 새벽 6시, 2년); small counts read with native Korean numbers in words (두 번, 세 번째, 두 사람).',
-    'Profanity: insults and curses aimed at someone keep the same force (새끼, 년, 엿 먹어, 빌어먹을, 꺼져). A swear used only as an intensifier becomes a natural Korean intensifier instead (this party is fucking wild → 이 파티 완전 미쳤어, that shit was crazy → 그거 진짜 대박이었어). A word masked with asterisks (f***, ****) is inferred from context and translated at the same force.',
-    'Be concise: keep each line short enough to read while it is sung. Cut filler words, never meaning; add words only when the meaning needs them.'
-  ];
-  // Context-only rules
-  const CONTEXT_RULES = [
-    'Context first: before translating a line, use the lines before and after it and the whole song to work out what it actually refers to, then translate that meaning so a Korean listener gets it at once. Texting and phone talk: a "crying face" or a "thumbs up" sent in a message is an emoji (우는 이모티콘, 엄지 이모티콘). Slang, only where the words are used as slang (in their ordinary sense they keep their ordinary meaning: ice in a drink → 얼음, a whip in a stable → 채찍): money and luxury slang: ice → 다이아몬드, racks → thousands of dollars written as an amount (fifty racks → 5만 달러), bands → 돈다발, drip → 스타일, whip → 차. Street slang: opps → 적, plug → 공급책 (or 해결사 in a love song), pull up → (차를 타고) 나타나다. Resolve deliberate misspellings, short forms and nicknames to what they mean (luv → 사랑, Philly → 필라델피아).',
-    'Plain words stay plain: when a line already makes sense word for word (an action like closing a door or holding hands, a simple image), translate it as it is instead of explaining what it means (Close the door behind you → 나가면서 문 닫아, not 이제 끝내자; Hold my hand → 내 손 잡아, not 내 곁에 있어 줘). Reword or explain only what would not make sense word for word: slang, idioms, wordplay, hidden references.',
-    'Names that need context: when a bare name would mean nothing to a Korean listener, add one short word that says what it is (the Macarena → 마카레나 춤); a nickname for a city becomes the city (the Windy City → 시카고).',
-    'Wordplay and puns: keep the joke, not the words. Make a Korean pun with the same intent, or translate what the pun means.',
-    'Interjections: a "yeah" that answers or agrees with someone → 그래, an ad-lib "yeah" between lines or at the end of a line → 예; oh → 오, ooh → 우, mm → 음, hey → 헤이 (or 야/이봐 when shouting at someone), uh-huh → 어허, oh my God → 세상에 (or 맙소사), damn → 젠장 when annoyed or upset, 와 or 대박 when impressed (Damn, you look good → 와, 너 진짜 예쁘다). baby/babe → 자기야 or 내 사랑 (or leave it out when it is only filler), man/bro → 이봐/친구. Sound words in parentheses are translated too: (Huh?) → (응?), (Woo) → (우).',
-    'A line that starts with And / But / So: keep the link only when it carries meaning, with a short Korean connective (근데, 하지만, 그래서, 그러니) or a fitting ending on the line. An "And" that only keeps the song moving is usually left out, as Korean lyrics do (And I swear I called you twice → 맹세코 두 번이나 전화했어).'
-  ];
-  // Free and literal only
-  const PLAIN_RULES = ['Keep images and metaphors as images instead of explaining them. Slang and idioms get Korean counterparts of the same strength.'];
-  // Test 1: the 1.12 trimmed prompt, kept for comparison with test 2
-  const DIET1_RULES_KO = [
-    'Register: casual 반말 with plain spoken endings (~해, ~야, ~잖아). Use 그대/당신 and soft ~요 only for a clearly formal or poetic song (a jazz standard, a classic ballad, a musical), and polite endings when the singer addresses an audience or an elder. Keep one register for the whole song.',
-    'Pronouns: leave out subjects and objects where Korean naturally would, but keep one that carries contrast (난 달라, 너만). Write 내/네, never 나의/너의; 그녀/그 for she/he, 걔 in casual talk.',
-    'A line that stops mid-sentence becomes a natural Korean piece of that sentence: complete it with the word the next line supplies, or end it with a connective (~는데, ~고, ~면) or a noun phrase. Never leave a dangling particle.',
-    'Context: work out from the song what a line refers to and write that meaning (a "crying face" sent in a text → 우는 이모티콘). Slang, short forms and nicknames get their meaning only where the song uses them that way; in their ordinary sense words keep their ordinary meaning (ice in a drink → 얼음).',
-    'Plain words stay plain: a line that already makes sense word for word is translated as it is, not explained (Hold my hand → 내 손 잡아). Reword only slang, idioms, wordplay and hidden references; for a pun, keep the joke rather than the words.',
-    'Names: people, places and brands in Korean letters as they sound (뉴욕, 구찌), the same way every time; a name whose words matter is translated (Lonely Avenue → 외로운 거리). Abbreviations read letter by letter stay (DNA, VIP).',
-    'Numbers: amounts, prices, times and years in digits with Korean units (3만 달러, 새벽 6시); small counts in native Korean words (두 번).',
-    'Profanity aimed at someone keeps its force (꺼져, 빌어먹을). A swear used only for emphasis becomes a Korean intensifier (so fucking loud → 미친 듯이 시끄러워).',
-    'Sound words and ad-libs go into Hangul as they sound, keeping their length and repeats (yeah 예, oh 오, ooh 우, hey 헤이, na na 나 나). A "yeah" that answers someone is 그래; a filler baby may be dropped. Real English words are never just written by sound (헬로우, 땡큐): translate them (안녕, 고마워).',
-    'An And / But / So that only keeps the song moving is usually dropped; keep it as a short connective (근데, 그래서) when it carries meaning.',
-    'Be concise: short enough to read while the line is sung. Cut filler, never meaning.'
-  ];
-  // Song notes (test 1): the AI settles speaker, register, key words and wordplay in a short <notes> block first; parseAi drops it
-  const DIET1_NOTES_KO = `SONG NOTES (write these first)
-Start your answer with a short <notes> block, closed with </notes>. In 3 to 6 short "- " bullet lines, settle for the whole song:
-- who is speaking to whom, their relationship and the mood
-- the register you will use (반말 or 존댓말)
-- each word or phrase that carries the song (the title word, a repeated hook, a key image) and the one Korean rendering you will use for it every time (for example, ghost → 유령 in every line)
-- any wordplay, double meaning or reference, and how you will carry it into Korean
-Then translate every line following these notes. Never number the notes, and never start a note with [ or a digit.`;
-  // Output contract (test 1)
-  const DIET1_OUT_KO = [
-    'After </notes>, exactly one line for each [n] in <translate>, written as "[n] translation" with the same number, and nothing else: no other notes, Markdown, code fences, arrows, the original, or explanations, not even in parentheses.',
-    'Never split a line or join two. One translation per line, never alternatives (A / B, A 또는 B). Keep " / " only when the original line has it (parts sung at once) and translate each side.',
-    'Every line is Korean: never the original or a romanization. In a line with a name or an ad-lib, translate the rest and write the name in Korean letters.',
-    '♪ and labels such as [Chorus] stay as they are. Words in parentheses are background vocals: translate them and keep the parentheses.',
-    'A quote opened and closed on one line stays on that line; never add quotes. Keep ? and ! where the meaning needs them.'
-  ];
-  // Test 2: test 1 trimmed further; Korean only. Drops what the code already fixes (line-end punctuation, quotes, arrows, notes).
-  // Style text is STYLE_INSTR.test2, also used by the review prompt, so each rule stands alone
-  const DIET_RULES_KO = [
-    'Register: casual 반말 with plain spoken endings (~해, ~야, ~잖아). Use 그대/당신 and soft ~요 only for a clearly formal or poetic song (a jazz standard, a classic ballad, a musical), and polite endings when the singer addresses an audience or an elder. Keep one register for the whole song.',
-    'Pronouns: leave out subjects and objects where Korean naturally would, but keep one that carries contrast (난 달라, 너만). Write 내/네, never 나의/너의; 그녀/그 for she/he, 걔 in casual talk.',
-    'A line that stops mid-sentence ends naturally: with the word the next line supplies, a connective (~는데, ~고, ~면) or a noun phrase, never a dangling particle.',
-    'Context: work out from the song what a line refers to and write that meaning (a "crying face" sent in a text → 우는 이모티콘). Slang, short forms and nicknames get their meaning only where the song uses them that way; in their ordinary sense words keep their ordinary meaning (ice in a drink → 얼음).',
-    'Plain words stay plain: a line that makes sense word for word is translated as it is, not explained (Hold my hand → 내 손 잡아). For a pun, keep the joke rather than the words.',
-    'Names in Korean letters as they sound (뉴욕, 구찌), the same way every time; translate a name whose words matter (Lonely Avenue → 외로운 거리). Letter-by-letter abbreviations stay (DNA, VIP).',
-    'Numbers: amounts, prices, times and years in digits with Korean units (3만 달러, 새벽 6시); small counts in native Korean words (두 번).',
-    'Profanity aimed at someone keeps its force (꺼져, 빌어먹을). A swear used only for emphasis becomes a Korean intensifier (so fucking loud → 미친 듯이 시끄러워).',
-    'Sound words and ad-libs go into Hangul as they sound, keeping their length and repeats (yeah 예, ooh 우, na na 나 나). A "yeah" that answers someone is 그래; a filler baby may be dropped. Real English words are translated, never just written by sound (땡큐 → 고마워).',
-    'An And / But / So that only keeps the song moving is usually dropped; keep it as a short connective (근데, 그래서) when it carries meaning.',
-    'Keep lines short enough to read while sung: cut filler, never meaning.'
-  ];
-  const TRANSLATIONESE_DIET = '가지다 for "have", ~에 의해, ~로부터, needless -들, ~하는 것(이다)';
-  // Song notes: the AI settles speaker, register, key words and wordplay in a short <notes> block first; parseAi drops it
-  const DIET_NOTES_KO = `SONG NOTES
-Start your answer with a <notes> block (closed with </notes>) of 3 to 6 short "- " lines that settle, for the whole song: who speaks to whom and the mood; the register (반말 or 존댓말); each word or phrase that carries the song (the title word, a hook, a key image) and the one Korean rendering you will use for it every time (ghost → 유령); any wordplay or reference and how you carry it into Korean. Then translate every line following these notes. Never start a note with [ or a digit.`;
-  // Output contract; rules for " / ", ♪, labels and parentheses are sent only when the lines have them
-  const dietOutKo = lines => {
-    const has = re => lines.some(l => re.test(l));
-    return [
-      'After </notes>, one line for each requested line, written as "[n] translation" with its number, and nothing else.',
-      'One translation per line, never alternatives; never split or join lines.' + (has(/\//) ? ' Keep " / " only where the original has it (parts sung at once) and translate each side.' : ''),
-      'Every line is Korean, never the original or a romanization; names in Korean letters. Keep ? and ! where the meaning needs them.'
-    ].concat(has(/[♪()（）[\]]/) ? ['♪ and labels such as [Chorus] stay. Words in parentheses are background vocals: translate them inside the parentheses.'] : []);
-  };
-  // Lines already mixing Korean with another language (rule sent only then)
-  const mixedKo = lines => lines.some(l => HANGUL.test(l) && (/[A-Za-z]{2}/.test(l) || KANA.test(l)));
-  // [14,15,16,1,2,3] → "14-16, 1-3": consecutive runs are joined, given order kept (lines are asked from the playback position)
-  const numRanges = a => {
-    const out = [];
-    for (let i = 0; i < a.length;) {
-      let j = i;
-      while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++;
-      out.push(j >= i + 2 ? a[i] + '-' + a[j] : a.slice(i, j + 1).join(', '));
-      i = j + 1;
-    }
-    return out.join(', ');
-  };
-  // Context v2: each rule is one the comparison runs showed a difference on, or one line-by-line display needs
-  const CTX2_RULES_KO = [
-    'One register for the whole song: casual 반말, unless the song is clearly formal or addresses an audience.',
-    'Avoid translationese (번역투): leave out what Korean naturally leaves out, such as plural -들 and obvious pronouns. A known title or set phrase keeps its usual Korean form.',
-    'The same phrase gets the same Korean each time it returns.',
-    'A sentence may run across lines: each line holds only its own part and still reads naturally.',
-    'Translate every English word by its meaning, so no English or romanization is left. An ad-lib or sound effect, even one short word at the end of a line, always stays where it is, written in Hangul as it sounds; names are written in Hangul as they sound too; letter abbreviations stay as they are.'
-  ];
-  // Korean/English mixed lines (sent only when present): one natural Korean sentence
-  const MIX_RULE_V2 = 'A line that mixes Korean and English becomes one natural Korean sentence: keep the meaning of every Korean word (it may move to fit) and keep Korean slang as written.';
-  const rulesKo = style => (style === 'context2' ? CTX2_RULES_KO : style === 'test2' ? DIET_RULES_KO : style === 'test1' ? DIET1_RULES_KO : rulesKoCommon(style).concat(style === 'context' ? CONTEXT_RULES : PLAIN_RULES));
-  // Translationese list (all styles); pronouns and 당신 are covered by the pronoun/tone rules
-  const TRANSLATIONESE_KO = '가지다 for "have", ~에 의해, ~로부터, needless -들, ~하는 것 / ~하는 것이다, 나의/너의 (use 내/네)';
   // Literal puts the source before naturalness
   const voiceKo = style => (style === 'literal'
-    ? 'Write correct, readable Korean that stays close to the original, never translationese (번역투).'
-    : 'Write what a skilled Korean lyricist would write: natural spoken Korean, never translationese (번역투).');
-  // Line endings, same for all styles and engines: keep only ? ! (like the Netflix Korean subtitle guide)
-  const END_RULE_KO = 'No period or comma at the end of a line. A question ends with ? unless its Korean ending already makes it clear (~니, ~까); keep ! where the meaning needs it.';
-  const EXAMPLE_CONTEXT = [
-    ['Sent you a crying face at 3 a.m.', '새벽 3시에 우는 이모티콘 보냈어'],
-    ['Two thumbs up is all you wrote back', '답장은 엄지 이모티콘 두 개뿐'],
-    ["I'd rather hear it from your mouth", '네 입으로 직접 듣고 싶어'],
-    ['Thirty racks in the safe and my watch is iced', '금고엔 3만 달러, 시계엔 다이아몬드'],
-    ['I kept your picture in my', '네 사진을 넣어 다녔어'],
-    ['wallet through the winter', '겨우내 내 지갑에'],
-    ['Now you only call me when you are bored', '이젠 심심할 때만 전화하잖아'],
-    ['And I swear I deleted your number twice', '맹세코 네 번호 두 번이나 지웠어'],
-    ["But he doesn't even know my birthday", '근데 걘 내 생일도 몰라'],
-    ["Damn, it's been three winters, babe", '젠장, 벌써 세 번째 겨울이야, 자기야'],
-    ['This party is so fucking loud (Yeah)', '이 파티 미친 듯이 시끄러워 (예)'],
-    ['Yeah, forget what the neighbors say', '그래, 이웃들 말은 신경 꺼'],
-    ['Are you even awake right now?', '지금 깨어 있긴 한 거야?']
+    ? 'Write correct, readable Korean that stays close to the original.'
+    : 'Write natural spoken Korean, never translationese (번역투): no passives, noun-heavy phrasing or bookish forms copied from the original\'s grammar.');
+  // All styles translate only that line's content: translations are stored per source line, so content shifting to a neighbouring line would desync repeated lines
+  const rulesKo = style => [
+    "Never add, drop or invent meaning, and keep every line's content on its own line. Keep lines short enough to read while sung: cut filler (also a line-opening connective that carries nothing), never meaning.",
+    "Register: follow the original's tone and who is being addressed; where it gives no sign, use 반말. Keep one register for the whole song.",
+    style === 'literal'
+      ? 'Pronouns: keep the ones the original states wherever Korean grammar allows, and add none.'
+      : 'Pronouns: leave out subjects and objects where Korean would, but keep one that carries contrast or shows whose something is.',
+    'A line cut off mid-sentence becomes a natural Korean piece ending in a connective or a noun phrase, never a dangling particle.',
+    'Every line must be real Korean: no original text left in, no romanization, and no foreign words merely spelled by sound in Hangul. Translate greetings, terms of address and exclamations that mean something by their meaning.',
+    'Write by sound only names, loanwords Koreans really use, and sound words (keep their length and number of repeats). A name whose words matter to the line is translated instead. Common abbreviations stay in Latin letters.',
+    'Amounts, times, dates and years in Arabic digits with Korean units; small counts in native Korean words.',
+    'Curses aimed at someone keep their force; a swear used only for emphasis becomes a natural Korean intensifier. Infer words masked with asterisks.',
+    'In a line that already contains Korean, keep the Korean words unchanged and in order, and translate only the foreign words around them.',
+    'Words in parentheses are background vocals: translate them and keep the parentheses. Keep ♪, section labels and a " / " of the original as they are.',
+    'Keep quotation marks only when they open and close on the same line of the original. No period or comma at the end of a line; keep ? and !.'
   ];
-  // Examples for the mixed-line and quote rules are invented sentences
-  const MIX_RULE = 'In a line that already mixes Korean with another language, the Korean words are correct as written: keep every one of them unchanged and in the same order (slang, loanwords and sound words included) and turn only the foreign words into Korean that fits around them. Example: "우린 손을 잡고 run away 저 멀리" → "우린 손을 잡고 도망쳐 저 멀리". Never reword the Korean part.';
-  // Response format rules (both request types)
-  const ANSWER_RULES = [
-    'Give a real Korean translation of every line, never the original text or a romanization or pronunciation guide in its place.',
-    'A name or an ad-lib in a line never keeps the whole line in English: translate the rest of the line and write the name in Korean letters as it sounds (GRAY on the beat, ya → 비트 위에 그레이, 야). Write a name the same way every time it appears in the song.',
-    'Sound words and ad-libs with no meaning are never left in Latin letters; write them in Hangul as they sound, keeping their length and number of repeats: yeah 예, oh 오, ooh 우, ah 아, uh 어, huh 허, hey 헤이, whoa 워, na 나, la 라, mm 음, ya 야, aye 에. A spelling variant maps to the same sound (yeahhh → 예에); a new stylized sound is written as it sounds (schyeah → 쉬예). A shouted "go, go, go, go" with no real meaning around it is a cheer: 고 고 고 고. When the lines around it tell someone to leave or go away, translate the meaning instead: 가 가 가 가.',
-    'Never write English words in Hangul just by their sound (헬로우, 왓츠업, 땡큐, 컴 온, 아임 쏘리). Translate what they mean: hello → 안녕, what\'s up → 뭐 해 / 잘 지내, thank you → 고마워, come on → 어서, I\'m sorry → 미안해 ("Hey, what\'s up, hello" → "야, 잘 지내, 안녕"). Only names, sound words and loanwords Koreans really use as they are (오케이, 파티, 클럽, 헤이 as a call) may be written by sound.',
-    'An input line is never split over two answer lines, and two input lines are never joined into one.',
-    'Give exactly one translation for each line. Never offer alternatives or choices in a line (no "A / B", "A 또는 B", "A or B"): pick the one that fits the song best.',
-    'Only when the original line itself contains " / " (parts sung at the same time), keep the " / " and translate each side. Otherwise never put " / " in a line.',
-    '♪ and section labels such as [Chorus] stay exactly as they are. Words in parentheses are background vocals: translate them and keep the parentheses.',
-    'Quotation marks: when the original opens and closes a quote on the same line, so does the translation (e.g. She texts me like, "Are you still up?" → 그녀가 문자해, "아직 안 자?"). When a quote runs over several lines (it opens on one line and closes on a later one), leave the quotation marks out of those lines\' translations: "Don\'t go / I\'ll be right back" → 가지 마 / 금방 올게. Never add quotes the original does not have or put a whole line in quotes.'
-  ];
-  // Test basic prompt (only when that setting is on): a system prompt with only the basic rules, so every line is translated the same way. The request body is unchanged
-  const PROMPT_TEST = {
-    ko: `You translate song lyrics into natural Korean for people who read along while the song plays.
-
-RULES
-- Every line you are asked for gets a Korean line back: lines that are partly Korean, lines that are only ad-libs, and lines that repeat earlier lines too.
-- Read the whole song first. Translate the same words and the same lines the same way every time, and keep one register for the whole song (casual 반말 unless the song is clearly formal). Lyrics you are not asked to translate are context only; never output them.
-- Keep each line's meaning on its own line. Do not merge or split lines, and do not add or drop meaning.
-- In a line that mixes Korean with another language, keep the Korean words exactly as written and turn only the other words into Korean.
-- Write ad-libs, sound words and names in Hangul as they sound (yeah → 예, oh → 오, ooh → 우).
-- Natural spoken Korean, short enough to read while the line is sung. No period or comma at the end of a line.
-
-OUTPUT
-- Exactly one line for each number you are asked for, written as "[n] translation" with the same number, in the same order, and nothing else.`,
-    en: `You translate song lyrics from any language into natural English for people who read along while the song plays.
-
-RULES
-- Every line you are asked for gets an English line back: lines that are partly English, lines that are only ad-libs, and lines that repeat earlier lines too.
-- Read the whole song first. Translate the same words and the same lines the same way every time, and keep one voice for the whole song. Lyrics you are not asked to translate are context only; never output them.
-- Keep each line's meaning on its own line. Do not merge or split lines, and do not add or drop meaning.
-- In a line that mixes English with another language, keep the English words exactly as written and turn only the other words into English.
-- Write ad-libs and sound words as sounds in Latin letters (아아 → ah-ah, 오예 → oh yeah), and names in Latin letters.
-- Natural spoken English, short enough to read while the line is sung. No period at the end of a line.
-
-OUTPUT
-- Exactly one line for each number you are asked for, written as "[n] translation" with the same number, in the same order, and nothing else.`
-  };
-  // With the test prompt only the system prompt changes; other languages use the same structure with the language name swapped
-  const testPromptG = L => `You translate song lyrics into natural ${L} for people who read along while the song plays.
-
-RULES
-- Every line you are asked for gets a ${L} line back: lines that are partly ${L}, lines that are only ad-libs, and lines that repeat earlier lines too.
-- Read the whole song first. Translate the same words and the same lines the same way every time, and keep one voice for the whole song. Lyrics you are not asked to translate are context only; never output them.
-- Keep each line's meaning on its own line. Do not merge or split lines, and do not add or drop meaning.
-- In a line that mixes ${L} with another language, keep the ${L} words exactly as written and turn only the other words into ${L}.
-- Write ad-libs and sound words as sounds in the usual ${L} spelling, and names the way ${L} media write them.
-- Natural spoken ${L}, short enough to read while the line is sung. No period at the end of a line.
-
-OUTPUT
-- Exactly one line for each number you are asked for, written as "[n] translation" with the same number, in the same order, and nothing else.`;
-  const withTest = p => (S.promptTest ? { system: KO() ? PROMPT_TEST.ko : EN() ? PROMPT_TEST.en : testPromptG(LI().name), user: p.user } : p);
+  // What an answer line may hold (first translation, re-translation, review)
+  const LINE_ONLY = 'Only the final translation: no alternatives, original text, notes, arrows or Markdown.';
   // Appended when re-requesting lines that came back untranslated
   const AGAIN_NOTE_KO = '\n\nSome of these lines came back untranslated before. Every answer line must be Korean: translate every English word by its meaning and never just spell it by sound. Only names and ad-libs go into Korean letters as they sound.';
-  // English translation (translation language: English).
-  // Based on patterns in officially served English lyric translations (no line-end period, capitalised start, contractions, sound words kept, subject added, parentheses kept). Examples are written for this extension
   const EN = () => S.lang === 'en';
-  const CONTEXT_INSTR_EN =
-    'Faithful, plain spoken English in the manner of professionally produced official lyric translations. Work out from the whole song what each line actually points to (who is speaking, who "you" is, a slang term, a nickname, a joke, a text message) and write that meaning so it lands on first read, adding the small words English needs (subjects, pronouns, articles). Reword where a word-for-word version would not make sense (idioms, slang, wordplay), but never add meaning the original does not have, and keep what each line says on that line.';
-  // Style instruction (first translation, re-translation, review); translates only that line's content, as in Korean
-  const STYLE_INSTR_EN = {
-    context: CONTEXT_INSTR_EN,
-    free:
-      'Aim for English that sounds as if it had been written for an English-language song. Keep what each line says, its mood, its images and how casual or formal it is, without adding or dropping meaning. Where an idiom or figure of speech would sound strange word for word, use an English expression that means the same thing. Keep what each line says on that line: never move content to a neighbouring line (a line that stops mid-sentence follows the rule for such lines below).',
-    literal:
-      'Follow the original closely: its words, their order, its images and metaphors, even its ambiguity. Change only what English grammar needs for the line to read correctly (a subject, an article, the word order), and keep what each line says on that line. Where natural-sounding English and the original pull apart, follow the original.'
-  };
-  const EXAMPLE_SRC_EN = ['텅 빈 이 부엌엔 아직 네 웃음소리가 울려', '몰랐어, 막차가', '오늘 밤 날 두고 떠날 줄은', '괜찮아?', '우, 예 예'];
-  const EXAMPLE_TR_EN = {
-    context: ['Your laugh still rings through this empty kitchen', "I didn't know the last bus", 'would leave without me tonight', 'You okay?', 'Ooh, yeah yeah'],
-    free: ['Your laughter still fills this empty kitchen', 'I never knew the last bus', 'would leave me behind tonight', 'Are you okay?', 'Ooh, yeah yeah'],
-    literal: ['Your laugh still echoes in this empty kitchen', "I didn't know that the last bus", 'would leave without me tonight', 'Are you okay?', 'Ooh, yeah yeah']
-  };
-  // English translation rules: same structure as Korean (shared + per-style)
-  const RULES_EN_COMMON = [
-    'Voice: natural spoken English, the way a native speaker would sing the line, with contractions (I\'m, don\'t, you\'re, \'cause). Use gonna, wanna, ain\'t or y\'all only when the original is that casual. No old-fashioned or poetic words (thou, shall, whom) unless the original is clearly old or poetic. Keep one voice for the whole song.',
-    'Pronouns: Korean, Japanese and Spanish often leave the subject out. Work out from the context who "I", "you", "we", "he" or "she" is and write it in, so the line stands on its own in English. A love song sung to someone is "you". Use he / she only when the song or the grammar says so (a gendered adjective, a pronoun in a neighbouring line). Never write "one" or "the person" for "you".',
-    'A line that stops mid-sentence: make it a natural English piece of that sentence. Start it with the word the sentence needs (and, but, \'cause, if, when, until, to, -ing) so the next line can continue it, and keep each line to its own words ("Cuando bajes por la calle" / "te estaré esperando" → "When you walk down the street" / "I\'ll be waiting for you"). Never leave a dangling particle or a half word.',
-    'Names: people, places, groups and brands use their usual English spelling (Seoul, Tokyo, Maluma, BTS), the same way every time; a name written in another script is romanized the way English-language media write it. Do not translate a name unless its meaning matters to the line (a street called "Lonely Avenue" is translated). Address words English listeners know from music (mami, papi, oppa, noona, senpai, habibi) may stay; any other address word becomes the plain English word (hermano → bro, 先生 → teacher).',
-    'Numbers: digits in the original stay digits (새벽 3시 → 3 a.m., 3만 달러 → 30 grand); numbers written as words may stay words.',
-    'Profanity: curses and insults keep the same force and the same register: a strong curse stays strong, a mild one stays mild. A swear used only as an intensifier becomes an English intensifier (damn, hell, fucking). Do not soften or censor on your own; a word the original masks with asterisks (****) or cuts off stays masked or cut off the same way.',
-    'Be compact: about as long as the original or a little shorter, and short enough to read while it is sung. Cut filler words, never meaning. Do not explain, and do not add feelings the line does not state. A one-word original stays one or two words.',
-    'Form: capitalize the first letter of every line and the word I. Do not end a line with a period, comma, semicolon or ellipsis; keep ? and ! where the line needs them. A direct question ends with ?, including a question the original marks only by tone or by an ending; a statement never gets one. Use commas inside the line where the singer would pause. Ordinary words stay in ordinary case even when the original shouts them in capitals (ELEVEN in the middle of a line → eleven); only abbreviations and codes (DNA, VIP, OJ) stay in capitals.'
-  ];
-  // Context-only rules
-  const CONTEXT_RULES_EN = [
-    'Context first: before translating a line, use the lines before and after it and the whole song to work out what it refers to (a slang term, a nickname, a place, a joke, a text message), then write that meaning so an English listener gets it at once. Slang and idioms become English slang and idioms of the same strength and register, never word-for-word copies (Spanish "ni modo" → "oh well", Japanese "しょうがない" → "it can\'t be helped", Korean "대박" → "no way" or "amazing", depending on the line).',
-    'Plain words stay plain: when a line already makes sense word for word (an action like closing a door or holding hands, a simple image), translate it as it is instead of explaining what it means (나가면서 문 닫아 → Close the door on your way out, not "It\'s over"; 내 손 잡아 → Hold my hand, not "Stay with me"). Reword or explain only what would not make sense word for word: slang, idioms, wordplay, hidden references.',
-    'Names that need context: when a name would mean nothing to an English listener and the line depends on it, add a few words that say what it is (Chuseok → Chuseok, the harvest holiday).',
-    'Endearments: baby, babe, honey, darling and girl stay as they are when the original has them. Choose for the others by tone: 자기야 and mi amor → my love or babe, 愛しい人 → my dear. Leave an endearment out when it is only filler.',
-    'Wordplay and puns: keep the joke, not the words. Make an English pun with the same intent, or translate what the pun means.',
-    'A line that starts with a connective starts with the matching English word: and, but, so, \'cause (for because), if, when. Drop an empty opener (well, so, aye) when it carries nothing.'
-  ];
-  // Free and literal only
-  const PLAIN_RULES_EN = ['Keep images and metaphors as images instead of explaining them. Slang and idioms get English counterparts of the same strength.'];
-  const rulesEn = style => RULES_EN_COMMON.concat(style === 'context' ? CONTEXT_RULES_EN : PLAIN_RULES_EN);
-  const EXAMPLE_CONTEXT_EN = [
-    ['새벽 3시에 우는 이모티콘 보냈어', 'I sent you a crying emoji at 3 a.m.'],
-    ['답장은 엄지 이모티콘 두 개뿐', 'All you wrote back was two thumbs up'],
-    ['네 입으로 직접 듣고 싶어', "I'd rather hear it from your mouth"],
-    ['금고엔 3만 달러, 시계엔 다이아몬드', '30 grand in the safe, diamonds on my watch'],
-    ['네 사진을 넣어 다녔어', 'I carried your picture in my'],
-    ['겨우내 내 지갑에', 'wallet all winter'],
-    ['이젠 심심할 때만 전화하잖아', "Now you only call me when you're bored"],
-    ['근데 걘 내 생일도 몰라', "But he doesn't even know my birthday"],
-    ['괜히 전화했나 봐', "Maybe I shouldn't have called"],
-    ['우린 손을 잡고 run away 저 멀리', 'We hold hands and run away, far away'],
-    ['대박 이 파티 미쳤어 (Yeah)', "No way, this party's insane (Yeah)"],
-    ['넌 지금 깨어 있기는 한 거야?', 'Are you even awake right now?']
-  ];
-  const MIX_RULE_EN = 'In a line that already mixes English with another language, the English words are correct as written: keep them (slang, loanwords and sound words included) and turn only the other-language words into English that fits around them, so the whole line reads as one English sentence. Example: "우린 손을 잡고 run away 저 멀리" → "We hold hands and run away, far away". Never reword the English part more than the grammar needs.';
-  const ANSWER_RULES_EN = [
-    'Give a real English translation of every line, never the original text or a romanization (romaji, pinyin, romanized Korean) in its place. The answer has no Hangul, kana, Chinese characters or other non-Latin script.',
-    'A name or an ad-lib in a line never keeps the whole line in the original language: translate the rest of the line and write the name in Latin letters (비트 위에 그레이, 야 → Gray on the beat, ya). Write a name the same way every time it appears in the song.',
-    'Sound words and ad-libs with no meaning stay as sounds in Latin letters, with the same length and number of repeats, joined by hyphens when they run together: oh-oh-oh, la-la-la, eh-eh-eh, hmm. A sound written in another script becomes its usual English spelling (아아 → ah-ah, 오예 → oh yeah, ああ → ah). A real word shouted as an ad-lib (vamos, allez, 가자) is translated.',
-    'Do not leave words of the original language in the line, except names, sound words, and address words English listeners know (mami, papi, oppa). Never write a romanization such as "saranghae" or "te quiero" as the translation: translate what it means.',
-    'An input line is never split over two answer lines, and two input lines are never joined into one.',
-    'Give exactly one translation for each line. Never offer alternatives or choices in a line (no "A / B", "A or B"): pick the one that fits the song best.',
-    'Only when the original line itself contains " / " (parts sung at the same time), keep the " / " and translate each side. Otherwise never put " / " in a line.',
-    '♪ and section labels such as [Chorus] stay exactly as they are. Words in parentheses are background vocals: translate them and keep the parentheses in the same place; never add parentheses the original does not have.',
-    'Quotation marks are written as straight " marks (« » and 「 」 become "). When the original opens and closes a quote on the same line, so does the translation. When a quote runs over several lines (it opens on one line and closes on a later one), leave the quotation marks out of those lines\' translations: 「行かないで / すぐ戻る」 → Don\'t go / I\'ll be right back. Never add quotes the original does not have or put a whole line in quotes.'
-  ];
-  const AGAIN_NOTE_EN = '\n\nSome of these lines came back untranslated before. Every answer line must be English: translate the words of the original language, keep names in Latin letters and ad-libs as sounds (비트 위에 그레이, 야 → Gray on the beat, ya).';
-  // Translationese list; literal keeps the source word order, so that rule is omitted
-  const translationeseEn = style => 'word-for-word copies of idioms, "of" chains ("the eyes of you"), ' + (style === 'literal' ? '' : 'copying the source word order, ') + 'stiff openers ("It is that…", "The one who…"), "very" on every adjective, thou / thy / shall';
-  // Literal puts the source before naturalness
-  const voiceEn = style => (style === 'literal'
-    ? 'Write correct, readable English that stays close to the original, never translationese.'
-    : 'Write what a skilled lyric translator would write: natural spoken English, never translationese.');
-  const endRuleEn = 'No period, comma or ellipsis at the end of a line. Keep ? and ! where the meaning needs them.';
   const againNoteG = L => `\n\nSome of these lines came back untranslated before. Every answer line must be ${L}: translate the words of the original language, write names the way ${L} media write them and ad-libs as sounds.`;
-  const againNote = () => (KO() ? AGAIN_NOTE_KO : EN() ? AGAIN_NOTE_EN : againNoteG(LI().name));
+  const againNote = () => (KO() ? AGAIN_NOTE_KO : againNoteG(LI().name));
   // Appended when review mode re-translates lines left in English
   const LEFT_NOTE_KO = '\n\nThese lines were left in English (or another foreign language) the last time. Translate every one of them into natural Korean: give the English words their meaning, write names in Korean letters and ad-libs as they sound. A line with no Korean letters is a wrong answer.';
-  const LEFT_NOTE_EN = '\n\nThese lines were left in their original language the last time. Translate every one of them into natural English: no word of the original language may remain except names and sound words, and no romanization.';
   const leftNoteG = L => `\n\nThese lines were left in their original language the last time. Translate every one of them into natural ${L}: no word of the original language may remain except names and sound words, and no romanization.`;
-  const leftNote = () => (KO() ? LEFT_NOTE_KO : EN() ? LEFT_NOTE_EN : leftNoteG(LI().name));
-  const isContext = () => baseStyle(S.style) === 'context';
-  // Per-style [source, translation] examples for the settings window; one source so styles compare side by side. Other languages: translations of EXAMPLE_SRC
-  const EXAMPLE_TR_G = {
-    ja: {
-      context: ['空っぽのこのキッチンに まだ君の笑い声が響いてる', '知らなかった 最終バスが', '今夜 僕を置いて行っちゃうなんて', '大丈夫？', 'ウー、イェー イェー'],
-      free: ['君の笑い声が まだ空っぽのキッチンを満たしてる', '思いもしなかった 最終バスが', '今夜 僕を置き去りにするなんて', '大丈夫？', 'ウー、イェー イェー'],
-      literal: ['君の笑いは まだこの空っぽのキッチンにこだましてる', '僕は知らなかった 最終バスが', '今夜 僕なしで出発するなんて', '君は大丈夫？', 'ウー、イェー イェー']
-    },
-    es: {
-      context: ['Tu risa aún resuena en esta cocina vacía', 'No sabía que el último bus', 'se iría sin mí esta noche', '¿Estás bien?', 'Ooh, yeah yeah'],
-      free: ['Tu risa todavía llena esta cocina vacía', 'Nunca imaginé que el último bus', 'me dejaría atrás esta noche', '¿Estás bien?', 'Ooh, yeah yeah'],
-      literal: ['Tu risa todavía hace eco en esta cocina vacía', 'Yo no sabía que el último autobús', 'se iría sin mí esta noche', '¿Tú estás bien?', 'Ooh, yeah yeah']
-    },
-    'pt-BR': {
-      context: ['Sua risada ainda ecoa nessa cozinha vazia', 'Eu não sabia que o último ônibus', 'ia embora sem mim hoje à noite', 'Você tá bem?', 'Ooh, yeah yeah'],
-      free: ['Sua risada ainda enche essa cozinha vazia', 'Nunca imaginei que o último ônibus', 'ia me deixar pra trás hoje à noite', 'Tá tudo bem?', 'Ooh, yeah yeah'],
-      literal: ['Sua risada ainda ecoa nesta cozinha vazia', 'Eu não sabia que o último ônibus', 'partiria sem mim esta noite', 'Você está bem?', 'Ooh, yeah yeah']
-    }
-  };
-  // Demo sentence under the style buttons (separate from the prompt examples). Source is English, or Korean when translating into English
-  const DEMO_SRC = { en: ['넌 나한테 세상이야'], other: ['You mean the world to me'] };
-  const STYLE_DEMO = {
-    ko: { context: ['세상 누구보다 네가 소중해'], free: ['넌 내 전부야'], literal: ['너는 나에게 세상을 의미해'] },
-    en: { context: ['No one matters to me more than you'], free: ["You're my everything"], literal: ['You are the world to me'] },
-    ja: { context: ['誰よりも大切な君'], free: ['君が僕のすべて'], literal: ['君は僕にとって世界を意味する'] },
-    es: { context: ['Nadie es más importante que tú para mí'], free: ['Eres mi todo'], literal: ['Significas el mundo para mí'] },
-    'pt-BR': { context: ['Ninguém é mais importante que você pra mim'], free: ['Você é o meu tudo'], literal: ['Você significa o mundo pra mim'] }
-  };
-  const styleDemo = () => ({ src: EN() ? DEMO_SRC.en : DEMO_SRC.other, rows: STYLE_DEMO[S.lang] || STYLE_DEMO.ko });
+  const leftNote = () => (KO() ? LEFT_NOTE_KO : leftNoteG(LI().name));
+  const isContext = () => S.style === 'context';
   // Retired model → Google's replacement; applied at startup so saved settings don't 404
   const RETIRED = {
     'gemini-2.0-flash': 'gemini-3.6-flash', 'gemini-2.0-flash-001': 'gemini-3.6-flash',
@@ -415,38 +122,42 @@ OUTPUT
   };
   const liveModel = m => RETIRED[String(m).replace(/^models\//, '')] || m;
 
-  // Display language (Korean / English).
-  // Code text is English; with Korean on, it is swapped through the table below. ${} marks where a value goes, $1 $2 on the Korean side put it back; plurals are separate rows.
+  // Display language (Korean / English / Japanese / Spanish / Brazilian Portuguese).
+  // Code text is English; in the other languages it is swapped through the tables below (UI_KO, UI_TR). ${} marks where a value goes, $1 $2 on the other side put it back; plurals are separate rows.
   // Independent of the translation language (S.lang). User material (titles, lyrics, examples) carries data-sko-raw and is left alone
   function detectUi() {
     let l = '';
     try { l = String((Spicetify.Locale && Spicetify.Locale.getLocale && Spicetify.Locale.getLocale()) || document.documentElement.lang || navigator.language || ''); } catch (e) {}
-    return !l || /^ko\b/i.test(l) ? 'ko' : 'en';
+    return !l || /^ko\b/i.test(l) ? 'ko' : /^ja\b/i.test(l) ? 'ja' : /^es\b/i.test(l) ? 'es' : /^pt\b/i.test(l) ? 'pt-BR' : 'en';
   }
   // Language choices for the two selects; add a line to offer a new language.
-  // Display language needs a text table like UI_KO; translation language needs a prompt and store. Names use each language's own script
-  const UI_LANGS = [['ko', '한국어'], ['en', 'English']];
-  // Translation languages: code → name used in prompts (name), name shown in the select (native), Korean name for guides (ko), Google code (gtl).
+  // Display language needs a column in UI_TR and a line in UI_LOC; translation language needs a prompt and store. Names use each language's own script
+  const UI_LANGS = [['ko', '한국어'], ['en', 'English'], ['ja', '日本語'], ['es', 'Español'], ['pt-BR', 'Português (Brasil)']];
+  const UI_LOC = { ko: 'ko-KR', en: 'en-US', ja: 'ja-JP', es: 'es-419', 'pt-BR': 'pt-BR' }; // Dates and numbers
+  const uiOk = l => Object.prototype.hasOwnProperty.call(UI_LOC, l);
+  // Translation languages: code → name used in prompts (name), name shown in the select (native), Korean name for guides (ko), name in the other display languages (in), Google code (gtl).
   // script: 'hangul' / 'latin' / 'ja'. Korean and English have their own prompts; the rest use shared core rules + LANG_PROFILE
   const LANG_INFO = {
-    ko: { name: 'Korean', native: '한국어', ko: '한국어', dl: 'KO', gtl: 'ko', script: 'hangul' },
-    en: { name: 'English', native: 'English', ko: '영어', dl: 'EN-US', gtl: 'en', script: 'latin' },
-    ja: { name: 'Japanese', native: '日本語', ko: '일본어', dl: 'JA', gtl: 'ja', script: 'ja' },
-    es: { name: 'Spanish', native: 'Español', ko: '스페인어', dl: 'ES', gtl: 'es', script: 'latin' },
-    'pt-BR': { name: 'Brazilian Portuguese', native: 'Português (Brasil)', ko: '포르투갈어(브라질)', dl: 'PT-BR', gtl: 'pt', script: 'latin' }
+    ko: { name: 'Korean', native: '한국어', ko: '한국어', in: { ja: '韓国語', es: 'coreano', 'pt-BR': 'coreano' }, dl: 'KO', gtl: 'ko', script: 'hangul' },
+    en: { name: 'English', native: 'English', ko: '영어', in: { ja: '英語', es: 'inglés', 'pt-BR': 'inglês' }, dl: 'EN-US', gtl: 'en', script: 'latin' },
+    ja: { name: 'Japanese', native: '日本語', ko: '일본어', in: { ja: '日本語', es: 'japonés', 'pt-BR': 'japonês' }, dl: 'JA', gtl: 'ja', script: 'ja' },
+    es: { name: 'Spanish', native: 'Español', ko: '스페인어', in: { ja: 'スペイン語', es: 'español', 'pt-BR': 'espanhol' }, dl: 'ES', gtl: 'es', script: 'latin' },
+    'pt-BR': { name: 'Brazilian Portuguese', native: 'Português (Brasil)', ko: '포르투갈어(브라질)', in: { ja: 'ポルトガル語 (ブラジル)', es: 'portugués (Brasil)', 'pt-BR': 'português (Brasil)' }, dl: 'PT-BR', gtl: 'pt', script: 'latin' }
   };
   const TR_LANGS = Object.keys(LANG_INFO).map(k => [k, LANG_INFO[k].native]);
   // Settings text that differs per translation language, and the Display tab preview translation
   const LANG_UI = {
-    ko: { toast: 'Translates into Korean', note: '', free: '', pv: '듣고는 있는 거야' },
-    en: { toast: 'Translates into English (non-English songs only)', note: 'With English, only non-English lines are translated; English lines stay as they are. ', free: 'Rewritten naturally, the way an English song lyric would read.', pv: 'Are you listening?' },
-    ja: { toast: 'Translates into Japanese (non-Japanese lines only)', note: 'With 日本語, only non-Japanese lines are translated; Japanese lines stay as they are. ', free: 'Rewritten naturally, the way a Japanese song lyric would read.', pv: '聞いてるの？' },
-    es: { toast: 'Translates into Spanish (non-Spanish lines only)', note: 'With Español, only non-Spanish lines are translated; Spanish lines stay as they are. ', free: 'Rewritten naturally, the way a Spanish-language song lyric would read.', pv: '¿Me estás escuchando?' },
-    'pt-BR': { toast: 'Translates into Brazilian Portuguese (non-Portuguese lines only)', note: 'With Português (Brasil), only non-Portuguese lines are translated; Portuguese lines stay as they are. ', free: 'Rewritten naturally, the way a Brazilian song lyric would read.', pv: 'Você tá me ouvindo?' }
+    ko: { toast: 'Translates into Korean', note: '', free: '' },
+    en: { toast: 'Translates into English (non-English songs only)', note: 'With English, only non-English lines are translated; English lines stay as they are. ', free: 'Rewritten naturally, the way an English song lyric would read.' },
+    ja: { toast: 'Translates into Japanese (non-Japanese lines only)', note: 'With 日本語, only non-Japanese lines are translated; Japanese lines stay as they are. ', free: 'Rewritten naturally, the way a Japanese song lyric would read.' },
+    es: { toast: 'Translates into Spanish (non-Spanish lines only)', note: 'With Español, only non-Spanish lines are translated; Spanish lines stay as they are. ', free: 'Rewritten naturally, the way a Spanish-language song lyric would read.' },
+    'pt-BR': { toast: 'Translates into Brazilian Portuguese (non-Portuguese lines only)', note: 'With Português (Brasil), only non-Portuguese lines are translated; Portuguese lines stay as they are. ', free: 'Rewritten naturally, the way a Brazilian song lyric would read.' }
   };
   const LU = () => LANG_UI[S.lang] || LANG_UI.ko;
   const langOk = l => Object.prototype.hasOwnProperty.call(LANG_INFO, l);
   const LI = () => LANG_INFO[S.lang] || LANG_INFO.ko;
+  // A translation language's name in the display language
+  const langName = k => { const x = LANG_INFO[k]; return S.ui === 'ko' ? x.ko : (x.in && x.in[S.ui]) || x.name; };
   const KO = () => S.lang === 'ko';
   // Languages other than Korean and English (shared core rules + language profile)
   const GEN = () => !KO() && !EN();
@@ -477,10 +188,6 @@ OUTPUT
     ['Reads the whole song and conveys what lines really mean, in plain words.', '곡 전체를 보고 속뜻까지 알기 쉽게 옮겨요.'],
     ['Rewritten naturally, the way a Korean song lyric would read.', '한국 노래 가사처럼 자연스럽게 바꿔 써요.'],
     ['Keeps the original words and expressions as much as possible.', '원문의 단어와 표현을 최대한 살려 옮겨요.'],
-    ['Test 1: Context with a shorter prompt that first writes notes on the whole song (speaker, key words, wordplay).', '테스트 1: 짧은 프롬프트로, 곡 전체 메모(화자·핵심 낱말·말장난)를 먼저 쓰고 번역하는 문맥이에요.'],
-    ['Context v2: a new, very short prompt that keeps only plain spoken Korean and the whole-song context.', '문맥v2: 새로 쓴 아주 짧은 프롬프트예요. 자연스러운 입말과 곡 전체 문맥만 챙겨요.'],
-    ['Test 2: Test 1 trimmed further, with fewer tokens (rules merged, lyrics sent once).', '테스트 2: 테스트 1을 더 줄여 토큰을 덜 써요 (규칙을 합치고 가사를 한 번만 보내요).'],
-    ['Korean only for now. In this language it works the same as Context.', '지금은 한국어 전용이에요. 이 언어에서는 문맥과 똑같이 번역해요.'],
     ['You were using mode A, so the translation style was switched to “Context”', 'A 방식을 쓰고 있어서 번역 스타일을 ‘문맥’으로 바꿨어요'],
     ['Spicy Translate: ', 'Spicy 번역: '],
     ['engine info', '엔진 정보가'],
@@ -600,12 +307,12 @@ OUTPUT
     ['Add engine', '엔진 추가'],
     ['You can have up to ${} AI engines.', 'AI 엔진은 $1개까지예요.'],
     ['Gemini, Claude, GPT and more. You can add the same service more than once.', 'Gemini·Claude·GPT 등. 같은 서비스를 여러 개 넣어도 돼요.'],
-    ['Translate only when playing on this computer', '이 컴퓨터에서 재생할 때만 번역'],
+    ['Translate only when playing on this computer', '이 컴퓨터에서 들을 때만'],
     ['This computer', '이 컴퓨터'],
     ['Another device', '다른 기기'],
     ['Unknown', '알 수 없음'],
     [' (if unknown, it translates as usual)', ' (알 수 없으면 평소처럼 번역해요)'],
-    ['Does not translate when another device, like a phone, is playing. Now: ${}${}', '휴대폰 등 다른 기기에서 재생하면 번역하지 않습니다. 현재: $1$2'],
+    ['Does not translate when another device, like a phone, is playing. Now: ${}${}', '휴대폰 등 다른 기기에서 틀면 번역하지 않아요. 지금: $1$2'],
     ['OK', '정상'],
     ['Key error', '키 오류'],
     ['tokens', '토큰'],
@@ -717,19 +424,12 @@ OUTPUT
     ['Translate to', '번역 언어'],
     ['Review', '검수'],
     ['UI', '화면'],
-    ['Don’t translate ad-lib lines', '추임새 줄 번역 안 하기'],
+    ['Don’t translate ad-lib lines', '추임새는 그대로 두기'],
     ['Look up Korean spellings of names', '이름 한글 표기 찾기'],
-    ['Reflect era & culture', '시대·문화 배경 반영'],
-    ['Uses the release year, genre and more to match the tone of the era.', '발매 연도와 장르 등을 참고해 그 시대에 맞는 말투로 번역합니다.'],
-    ['Looks up how singers’ and lyric names are written in Korean on Wikidata.', '가수와 가사 속 이름의 한글 표기를 위키데이터에서 찾습니다.'],
+    ['Looks up how this song’s artists and producers are written in Korean on Wikidata.', '이 곡의 가수·제작자 이름을 위키데이터에서 찾아요.'],
     ['Test', '테스트'],
-    ['Test 1', '테스트 1'],
-    ['Test 2', '테스트 2'],
-    ['Context v2', '문맥v2'],
-    ['Test: basic prompt', '테스트: 기본 프롬프트'],
-    ['Translates every line the same way with a trimmed-down test prompt. Styles and review are not used. Songs already translated change only when you retranslate them.', '규칙을 줄인 시험용 프롬프트로 모든 줄을 같은 방식으로 옮겨요. 스타일·검수는 쓰지 않아요. 이미 번역한 곡은 재번역을 눌러야 바뀌어요.'],
-    ['Lines like “Yeah”, “Oh” or “Ha ha” are left as they are.', 'Yeah, Oh, Ha ha 같은 줄은 번역하지 않고 그대로 둡니다.'],
-    ['Fixes awkward lines in one more pass after translating (1 extra request)', '번역 후 어색한 줄을 한 번 더 수정합니다. 요청이 1번 추가됩니다.'],
+    ['Lines like “Yeah”, “Oh” or “Ha ha” are left as they are.', 'Yeah, Oh 같은 줄은 번역하지 않아요.'],
+    ['Fixes awkward lines in one more pass after translating (1 extra request)', '어색한 줄을 한 번 더 고쳐요. 요청이 1번 늘어요.'],
     ['Translate into', '번역 언어'],
     ['Language', '언어'],
     ['Today', '오늘'],
@@ -758,7 +458,6 @@ OUTPUT
     ['Advanced', '고급'],
     ['Dark background', '어두운 배경'],
     ['Light background', '밝은 배경'],
-    ['Reset to defaults', '기본값으로 되돌리기'],
     ['Translation text', '번역 글자'],
     ['Lyrics view', '가사 화면'],
     ['Dark', '어둡게'],
@@ -768,6 +467,8 @@ OUTPUT
     ['Default', '기본'],
     ['Wide', '넓게'],
     ['Wider', '더 넓게'],
+    ['Slightly wide', '조금 넓게'],
+    ['Shift + click: settings', 'Shift+클릭: 설정'],
     ['Translation button', '번역 버튼'],
     ['The on/off button at the bottom right of the lyrics view.', '가사 화면 오른쪽 아래 켜기·끄기 버튼이에요.'],
     ['Always', '항상'],
@@ -782,17 +483,17 @@ OUTPUT
     ['Brightness of the translation on the line being sung.', '지금 부르는 줄의 번역 밝기예요.'],
     ['Bright', '밝게'],
     ['Brighter', '더 밝게'],
-    ['Blur nearby lines', '앞뒤 줄 흐리게'],
+    ['Nearby blur', '앞뒤 흐림'],
     ['Blurs the lyrics before and after the current line so it stands out.', '지금 줄이 잘 보이게 앞뒤 가사를 더 흐리게 해요.'],
     ['Strong', '강하게'],
     ['Stronger', '더 강하게'],
     ['Saved songs', '저장된 곡'],
     ['Saved size (approx.)', '저장된 용량 (약)'],
-    ['Search by song title or artist', '곡 제목이나 가수로 찾기'],
+    ['Search by song title or artist', '곡 제목이나 가수 검색'],
     ['Search saved lyrics', '저장된 가사 검색'],
     ['Show more', '더 보기'],
     ['Show the saved songs list', '저장된 곡 목록 보기'],
-    ['No saved translations yet.\\nTranslate a song with the translation button in the lyrics view and it will show up here.', '아직 저장된 번역이 없어요.\n가사 화면의 번역 버튼으로 곡을 번역하면 여기에 쌓여요.'],
+    ['No saved translations yet.\nTranslate a song with the translation button in the lyrics view and it will show up here.', '아직 저장된 번역이 없어요.\n가사 화면의 번역 버튼으로 곡을 번역하면 여기에 쌓여요.'],
     ['lines', '줄'],
     ['Edited ${} line', '수정 $1줄'],
     ['Edited ${} lines', '수정 $1줄'],
@@ -872,29 +573,27 @@ OUTPUT
     ['Models: ${}', '모델 $1개'],
     ['Refresh', '새로고침'],
     ['Gemini, Claude, GPT, DeepL and more', 'Gemini, Claude, GPT, DeepL 등'],
-    ['The top engine translates first. If it fails, the next one takes over.', '위 엔진부터 번역하고, 실패하면 다음 엔진이 이어서 합니다.'],
+    ['The top engine translates first. If it fails, the next one takes over.', '위에서부터 쓰고, 안 되면 다음 엔진이 이어서 번역해요.'],
     ['Style and review: AI engines only', '스타일·검수는 AI 엔진에만'],
     ['Playback', '재생'],
     ['Translation quality', '번역 품질'],
     ['Delete this engine', '이 엔진 삭제'],
     ['No key needed', '키 없이 사용'],
     ['Needs a key (relay server)', '키 필요 · 중계 서버'],
-    ['No engine is on yet', '아직 켜진 엔진이 없어요'],
+    ['No engine is on yet', '켜진 엔진이 없어요'],
     ['Add a free Gemini key, or turn on Google Translate, and translation starts right away.', 'Gemini 무료 키를 넣거나 Google 번역을 켜면 바로 번역돼요.'],
     ['Add a Gemini key', 'Gemini 키 넣기'],
     ['Turn on Google Translate', 'Google 번역 켜기'],
     ['Languages set to match Spotify (${})', '화면·번역 언어를 Spotify 언어($1)로 맞췄어요'],
     ['Interface language', '화면 언어'],
     ['More', '더 보기'],
-    ['Export backup', '백업 내보내기'],
+    ['Export lyrics', '가사 내보내기'],
+    ['Import lyrics', '가사 가져오기'],
     ['Import backup', '백업 가져오기'],
     ['Press again to delete all', '한 번 더 누르면 모두 삭제'],
     ['Press again', '한 번 더 누르기'],
     ['Copy lyrics', '가사 복사'],
-    ['AI responses', 'AI 원래 응답'],
     ['Copy all', '모두 복사'],
-    ['No AI responses are saved for this song. Translate it again with an AI engine to keep them.', '이 곡은 저장된 AI 응답이 없어요. AI 엔진으로 다시 번역하면 생겨요.'],
-    ['Song notes', '곡 메모'],
     ['AI sent', 'AI가 보낸 글'],
     ['Shown', '화면 글'],
     ['Lines', '줄'],
@@ -949,7 +648,6 @@ OUTPUT
     ['Errors', '오류'],
     ['Lines the cleanup changed (AI sent → shown)', '정리 과정에서 바뀐 줄 (AI가 보낸 글 → 화면)'],
     ['Shown:', '화면:'],
-    ['AI original responses', 'AI 원래 응답'],
     ['Nothing needed translating', '번역할 줄이 없었어요'],
     ['Failure log', '실패 기록'],
     ['${} lines couldn’t be translated', '$1줄을 번역하지 못했어요'],
@@ -1015,7 +713,6 @@ OUTPUT
     ['View translation', '번역 보기'],
     ['Shown with the most recently translated first.', '최근에 번역한 순서로 보여요.'],
     ['Settings', '설정'],
-    ['Not in this file', '파일에 없음'],
     ['API keys are not included', 'API 키는 들어가지 않아요'],
     ['Songs and their translations', '곡과 번역 내용'],
     ['Engines, style and display', '엔진 · 스타일 · 표시'],
@@ -1064,9 +761,9 @@ OUTPUT
     ['Export contents', '내보내기 내용'],
     ['Neither the save dialog nor the clipboard was available. Select all of the text below (Ctrl+A / Cmd+A), copy it, paste it into a text editor and save it as a .json file. Later, choose that file with “Import”.', '파일 저장 창도, 클립보드 복사도 쓸 수 없었어요. 아래 내용을 모두 선택(Ctrl+A / Cmd+A)해서 복사한 뒤 메모장에 붙여 넣어 .json 파일로 저장하세요. 나중에 “불러오기”로 그 파일을 고르면 돼요.'],
     ['Couldn’t read the file', '파일을 읽지 못했어요'],
-    ['Export', '내보내기'],
-    ['Backup file saved (API keys excluded)', '백업 파일을 저장했어요 (API 키 제외)'],
-    ['Copied to the clipboard. Paste it into a text editor and save it as a .json file (API keys excluded)', '클립보드에 복사했어요. 메모장에 붙여 .json 파일로 저장하세요 (API 키 제외)'],
+    ['Lyrics file saved', '가사 파일을 저장했어요'],
+    ['No saved translations yet', '저장된 번역이 없어요'],
+    ['Copied to the clipboard. Paste it into a text editor and save it as a .json file', '클립보드에 복사했어요. 메모장에 붙여 .json 파일로 저장하세요'],
     ['Import', '불러오기'],
     ['Saved lyrics', '저장된 가사'],
     ['Saved per song, so listening again doesn’t send a request.', '곡별로 저장돼서 다시 들을 때는 요청하지 않아요.'],
@@ -1093,52 +790,623 @@ OUTPUT
     ['View the ${} line fixed by review', '검수로 고친 $1줄 보기'],
     ['View the ${} lines fixed by review', '검수로 고친 $1줄 보기'],
     ['Settings categories', '설정 분류'],
-    ['Honey translation settings', 'Honey translation 설정'],
+    ['spicy-ko2 settings', 'spicy-ko2 설정'],
+    ['Back', '뒤로'],
+    ['Other', '기타'],
+    ['None', '없음'],
+    ['${} on', '$1개 켜짐'],
+    ['Version ${}', '버전 $1'],
+    ['Not translated', '번역 전'],
+    ['Turn on an engine', '엔진 켜기'],
+    ['Translation language', '번역 언어'],
+    ['Keep translating the next songs', '다음 곡도 계속 번역'],
+    ['Show saved translations right away', '저장된 번역 바로 보기'],
+    ['Translation language is on this screen, interface language under Other', '번역 언어는 이 화면에서, 화면 언어는 기타에서 바꿀 수 있어요'],
     ['Save', '저장'],
     ['Translating', '번역중'],
     ['Interface language', '화면 언어'],
     ['The language of this window and the lyrics view. The language lyrics are translated into is set by “Translate” at the top right.', '설정창과 가사 화면에 보이는 글자의 언어예요. 가사를 번역하는 언어는 오른쪽 위 “번역”에서 정해요.']
   ];
+  // [English, Japanese, Spanish, Brazilian Portuguese]; a text missing here shows in English
+  const UI_TR_COLS = ['ja', 'es', 'pt-BR'];
+  const UI_TR = [
+    ['engine info', 'エンジンの情報', 'datos del motor', 'dados do motor'],
+    ['API key', 'API キー', 'Clave de API', 'Chave de API'],
+    ['model name', 'モデル名', 'nombre del modelo', 'nome do modelo'],
+    ['Google Translate', 'Google 翻訳', 'Google Traductor', 'Google Tradutor'],
+    ['No key needed. Fast, but close to a literal translation', 'キー不要。速いですが直訳に近い翻訳です', 'Sin clave. Rápido, pero casi literal', 'Sem chave. Rápido, mas quase literal'],
+    ['OpenAI-compatible AI', 'OpenAI 互換 AI', 'IA compatible con OpenAI', 'IA compatível com OpenAI'],
+    ['Create the key on that service’s website. Picking the model with “Load list” is the easy way.', 'キーはそのサービスのサイトで作成します。モデルは「リストを読み込む」から選ぶのが簡単です。', 'Crea la clave en el sitio web de ese servicio. Lo más fácil es elegir el modelo con “Cargar lista”.', 'Crie a chave no site desse serviço. O jeito mais fácil é escolher o modelo em “Carregar lista”.'],
+    ['This is a server on your computer, so the key can stay empty. Start the server first.', 'このパソコン上のサーバーなので、キーは空のままで構いません。先にサーバーを起動してください。', 'Es un servidor en tu computadora, así que la clave puede quedar vacía. Primero inicia el servidor.', 'É um servidor no seu computador, então a chave pode ficar vazia. Inicie o servidor primeiro.'],
+    ['e.g. claude-haiku-4-5', '例: claude-haiku-4-5', 'p. ej., claude-haiku-4-5', 'ex.: claude-haiku-4-5'],
+    ['e.g. gemini-2.5-flash', '例: gemini-2.5-flash', 'p. ej., gemini-2.5-flash', 'ex.: gemini-2.5-flash'],
+    ['Choose a model', 'モデルを選択', 'Elige un modelo', 'Escolha um modelo'],
+    ['Type a model name…', 'モデル名を入力…', 'Escribe un modelo…', 'Digite um modelo…'],
+    ['Model list', 'モデル一覧', 'Lista de modelos', 'Lista de modelos'],
+    ['Create a key in the Anthropic Console. You pay for what you use.', 'キーは Anthropic Console で作成します。使った分だけ料金がかかります。', 'Crea la clave en Anthropic Console. Pagas por lo que usas.', 'Crie a chave no Anthropic Console. Você paga pelo que usar.'],
+    ['e.g. gpt-4.1-mini', '例: gpt-4.1-mini', 'p. ej., gpt-4.1-mini', 'ex.: gpt-4.1-mini'],
+    ['e.g. openai/gpt-4.1-mini', '例: openai/gpt-4.1-mini', 'p. ej., openai/gpt-4.1-mini', 'ex.: openai/gpt-4.1-mini'],
+    ['e.g. deepseek-chat', '例: deepseek-chat', 'p. ej., deepseek-chat', 'ex.: deepseek-chat'],
+    ['Custom API', 'カスタム API', 'API personalizada', 'API personalizada'],
+    ['Enter your API server’s address. Any server that uses the OpenAI style (chat/completions) works. Use that service’s own key and model.', 'API サーバーのアドレスを入力してください。OpenAI 形式 (chat/completions) のサーバーならどれでも使えます。キーとモデルはそのサービスのものを入れてください。', 'Escribe la dirección de tu servidor de API. Sirve cualquiera con el formato de OpenAI (chat/completions). Usa la clave y el modelo de ese servicio.', 'Digite o endereço do seu servidor de API. Serve qualquer um no formato da OpenAI (chat/completions). Use a chave e o modelo desse serviço.'],
+    ['Context', '文脈', 'Contexto', 'Contexto'],
+    ['Free', '意訳', 'Libre', 'Livre'],
+    ['Literal', '直訳', 'Literal', 'Literal'],
+    ['Reads the whole song and conveys what lines really mean, in plain words.', '曲全体を読んで、各行の本当の意味をわかりやすく伝えます。', 'Lee toda la canción y transmite lo que cada línea quiere decir, con palabras sencillas.', 'Lê a música inteira e transmite o que cada linha quer dizer, com palavras simples.'],
+    ['Rewritten naturally, the way a Korean song lyric would read.', '韓国語の歌詞のように自然に書き直します。', 'Reescrita con naturalidad, como se leería la letra de una canción coreana.', 'Reescrita com naturalidade, como se lê a letra de uma música coreana.'],
+    ['Keeps the original words and expressions as much as possible.', '原文の単語や表現をできるだけそのまま生かします。', 'Conserva lo más posible las palabras y expresiones originales.', 'Mantém ao máximo as palavras e expressões originais.'],
+    ['You were using mode A, so the translation style was switched to “Context”', 'A モードを使っていたため、翻訳スタイルを「文脈」に切り替えました', 'Usabas el modo A, así que el estilo de traducción cambió a “Contexto”', 'Você usava o modo A, então o estilo de tradução mudou para “Contexto”'],
+    ['Spicy Translate: ', 'Spicy 翻訳: ', 'Traducción de Spicy: ', 'Tradução do Spicy: '],
+    ['Usage limit exceeded (429). Try again in a moment or add another key', '使用上限を超えました (429)。しばらくしてからもう一度試すか、別のキーを追加してください', 'Límite de uso superado (429). Inténtalo de nuevo en un momento o agrega otra clave', 'Limite de uso excedido (429). Tente de novo daqui a pouco ou adicione outra chave'],
+    ['Limit exceeded', '上限超過', 'Límite superado', 'Limite excedido'],
+    ['The API key is not valid (400)', 'API キーが正しくありません (400)', 'La clave de API no es válida (400)', 'A chave de API não é válida (400)'],
+    ['API key error', 'API キーのエラー', 'Error de clave de API', 'Erro na chave de API'],
+    ['Not available in this region (403)${}', 'この地域では利用できません (403)$1', 'No disponible en esta región (403)$1', 'Não disponível nesta região (403)$1'],
+    ['Unsupported region', '対象外の地域', 'Región no admitida', 'Região não atendida'],
+    ['This API key can’t be used (${})${}', 'この API キーは使えません ($1)$2', 'Esta clave de API no se puede usar ($1)$2', 'Esta chave de API não pode ser usada ($1)$2'],
+    ['Model not found (${}). Choose another model in settings', 'モデルが見つかりません ($1)。設定で別のモデルを選んでください', 'No se encontró el modelo ($1). Elige otro en la configuración', 'Modelo não encontrado ($1). Escolha outro nas configurações'],
+    ['Model not found', 'モデルが見つかりません', 'Modelo no encontrado', 'Modelo não encontrado'],
+    ['Request error (400)${}', 'リクエストエラー (400)$1', 'Error de solicitud (400)$1', 'Erro na solicitação (400)$1'],
+    ['Request error', 'リクエストエラー', 'Error de solicitud', 'Erro na solicitação'],
+    ['The Gemini server is busy (503). Please try again in a moment', 'Gemini のサーバーが混み合っています (503)。しばらくしてからもう一度お試しください', 'El servidor de Gemini está ocupado (503). Inténtalo de nuevo en un momento', 'O servidor do Gemini está ocupado (503). Tente de novo daqui a pouco'],
+    ['Server busy', 'サーバー混雑中', 'Servidor ocupado', 'Servidor ocupado'],
+    ['Gemini server error (${})', 'Gemini のサーバーエラー ($1)', 'Error del servidor de Gemini ($1)', 'Erro no servidor do Gemini ($1)'],
+    ['Server error', 'サーバーエラー', 'Error del servidor', 'Erro no servidor'],
+    ['The response was too long and got cut off (MAX_TOKENS)', '応答が長すぎて途中で切れました (MAX_TOKENS)', 'La respuesta era demasiado larga y se cortó (MAX_TOKENS)', 'A resposta era longa demais e foi cortada (MAX_TOKENS)'],
+    ['Response cut off', '応答が途中で切れました', 'Respuesta cortada', 'Resposta cortada'],
+    ['Blocked by the safety filter (${})', '安全フィルターでブロックされました ($1)', 'Bloqueado por el filtro de seguridad ($1)', 'Bloqueado pelo filtro de segurança ($1)'],
+    ['Safety filter', '安全フィルター', 'Filtro de seguridad', 'Filtro de segurança'],
+    ['Blocked by the recitation filter (RECITATION)', '引用フィルターでブロックされました (RECITATION)', 'Bloqueado por el filtro de recitación (RECITATION)', 'Bloqueado pelo filtro de recitação (RECITATION)'],
+    ['Recitation filter', '引用フィルター', 'Filtro de recitación', 'Filtro de recitação'],
+    ['Response stopped: ', '応答が停止しました: ', 'La respuesta se detuvo: ', 'A resposta parou: '],
+    ['Response interrupted', '応答が中断されました', 'Respuesta interrumpida', 'Resposta interrompida'],
+    ['No API key', 'API キーがありません', 'Sin clave de API', 'Sem chave de API'],
+    ['Connection failed', '接続に失敗しました', 'Falló la conexión', 'Falha na conexão'],
+    ['No response', '応答なし', 'Sin respuesta', 'Sem resposta'],
+    ['Empty response', '空の応答', 'Respuesta vacía', 'Resposta vazia'],
+    ['Authentication failed', '認証に失敗しました', 'Falló la autenticación', 'Falha na autenticação'],
+    ['Request blocked (', 'リクエストがブロックされました (', 'Solicitud bloqueada (', 'Solicitação bloqueada ('],
+    ['Request blocked', 'リクエストがブロックされました', 'Solicitud bloqueada', 'Solicitação bloqueada'],
+    ['No response from Gemini (${} s). Please try again in a moment', 'Gemini から応答がありません ($1秒)。しばらくしてからもう一度お試しください', 'Gemini no respondió ($1 s). Inténtalo de nuevo en un momento', 'O Gemini não respondeu ($1 s). Tente de novo daqui a pouco'],
+    ['Can’t connect to Gemini (network)', 'Gemini に接続できません (ネットワーク)', 'No se puede conectar con Gemini (red)', 'Não foi possível conectar ao Gemini (rede)'],
+    [' (all ${} keys)', ' (キー$1個すべて)', ' (las $1 claves)', ' (todas as $1 chaves)'],
+    ['Couldn’t get the model list', 'モデル一覧を取得できませんでした', 'No se pudo obtener la lista de modelos', 'Não foi possível obter a lista de modelos'],
+    ['No model', 'モデルなし', 'Sin modelo', 'Sem modelo'],
+    [' · Reviewing…', ' · 校正中…', ' · Revisando…', ' · Revisando…'],
+    [' · Review fixed ${} line', ' · 校正で$1行修正', ' · La revisión corrigió $1 línea', ' · A revisão corrigiu $1 linha'],
+    [' · Review fixed ${} lines', ' · 校正で$1行修正', ' · La revisión corrigió $1 líneas', ' · A revisão corrigiu $1 linhas'],
+    [' · Review: nothing to fix', ' · 校正: 直す行なし', ' · Revisión: nada que corregir', ' · Revisão: nada a corrigir'],
+    ['${} · Review failed (${})', '$1 · 校正失敗 ($2)', '$1 · Falló la revisión ($2)', '$1 · Falha na revisão ($2)'],
+    ['Reviewing…', '校正中…', 'Revisando…', 'Revisando…'],
+    ['Review: nothing to fix', '校正: 直す行なし', 'Revisión: nada que corregir', 'Revisão: nada a corrigir'],
+    ['Review fixed ${} line', '校正で$1行修正', 'La revisión corrigió $1 línea', 'A revisão corrigiu $1 linha'],
+    ['Review fixed ${} lines', '校正で$1行修正', 'La revisión corrigió $1 líneas', 'A revisão corrigiu $1 linhas'],
+    ['Review failed (${})', '校正失敗 ($1)', 'Falló la revisión ($1)', 'Falha na revisão ($1)'],
+    ['Couldn’t fix ${} line still left as in the original', '原文のまま残った$1行を直せませんでした', 'No se pudo corregir $1 línea que sigue como en el original', 'Não foi possível corrigir $1 linha que continua como no original'],
+    ['Couldn’t fix ${} lines still left as in the original', '原文のまま残った$1行を直せませんでした', 'No se pudieron corregir $1 líneas que siguen como en el original', 'Não foi possível corrigir $1 linhas que continuam como no original'],
+    ['Retranslating ${} missing line…', '抜けた$1行を再翻訳中…', 'Retraduciendo $1 línea que faltó…', 'Retraduzindo $1 linha que faltou…'],
+    ['Retranslating ${} missing lines…', '抜けた$1行を再翻訳中…', 'Retraduciendo $1 líneas que faltaron…', 'Retraduzindo $1 linhas que faltaram…'],
+    ['Retranslating ${} missing chunk…', '抜けた$1か所を再翻訳中…', 'Retraduciendo $1 parte que faltó…', 'Retraduzindo $1 parte que faltou…'],
+    ['Retranslating ${} missing chunks…', '抜けた$1か所を再翻訳中…', 'Retraduciendo $1 partes que faltaron…', 'Retraduzindo $1 partes que faltaram…'],
+    ['No AI engine available for review', '校正に使える AI エンジンがありません', 'No hay un motor de IA disponible para la revisión', 'Nenhum motor de IA disponível para a revisão'],
+    ['No translation came back', '翻訳が返ってきませんでした', 'No llegó ninguna traducción', 'Nenhuma tradução foi recebida'],
+    ['This engine no longer exists', 'このエンジンはもうありません', 'Este motor ya no existe', 'Este motor não existe mais'],
+    ['No engine', 'エンジンなし', 'Sin motor', 'Sem motor'],
+    ['Unexpected Google response format', 'Google の応答形式が想定と違います', 'Formato de respuesta de Google inesperado', 'Formato de resposta do Google inesperado'],
+    ['Google request failed', 'Google へのリクエストに失敗しました', 'Falló la solicitud a Google', 'Falha na solicitação ao Google'],
+    ['The API key is not valid (401)${}', 'API キーが正しくありません (401)$1', 'La clave de API no es válida (401)$1', 'A chave de API não é válida (401)$1'],
+    ['The translation API is turned off for this key’s project (403)${}', 'このキーのプロジェクトで翻訳 API が無効になっています (403)$1', 'La API de traducción está desactivada en el proyecto de esta clave (403)$1', 'A API de tradução está desativada no projeto desta chave (403)$1'],
+    ['API needs to be enabled', 'API の有効化が必要', 'Hay que activar la API', 'É preciso ativar a API'],
+    ['This API key can’t be used (403)${}', 'この API キーは使えません (403)$1', 'Esta clave de API no se puede usar (403)$1', 'Esta chave de API não pode ser usada (403)$1'],
+    ['Usage limit used up, or billing is required (${})${}', '使用上限に達したか、支払い設定が必要です ($1)$2', 'Se agotó el límite de uso o hace falta configurar el pago ($1)$2', 'O limite de uso acabou ou é preciso configurar o pagamento ($1)$2'],
+    ['Usage limit exceeded (429). Try again in a moment or add another key${}', '使用上限を超えました (429)。しばらくしてからもう一度試すか、別のキーを追加してください$1', 'Límite de uso superado (429). Inténtalo de nuevo en un momento o agrega otra clave$1', 'Limite de uso excedido (429). Tente de novo daqui a pouco ou adicione outra chave$1'],
+    ['Model not found${}. Check the model name${}', 'モデルが見つかりません$1。モデル名を確認してください$2', 'No se encontró el modelo$1. Revisa el nombre$2', 'Modelo não encontrado$1. Confira o nome$2'],
+    ['Address not found (404). Check the address again${}', 'アドレスが見つかりません (404)。もう一度確認してください$1', 'No se encontró la dirección (404). Revísala de nuevo$1', 'Endereço não encontrado (404). Confira de novo$1'],
+    ['Address not found', 'アドレスが見つかりません', 'Dirección no encontrada', 'Endereço não encontrado'],
+    ['The request is too large (413)', 'リクエストが大きすぎます (413)', 'La solicitud es demasiado grande (413)', 'A solicitação é grande demais (413)'],
+    ['Request error (${})${}', 'リクエストエラー ($1)$2', 'Error de solicitud ($1)$2', 'Erro na solicitação ($1)$2'],
+    ['The server is busy (${}). Please try again in a moment', 'サーバーが混み合っています ($1)。しばらくしてからもう一度お試しください', 'El servidor está ocupado ($1). Inténtalo de nuevo en un momento', 'O servidor está ocupado ($1). Tente de novo daqui a pouco'],
+    ['Server error (${})${}', 'サーバーエラー ($1)$2', 'Error del servidor ($1)$2', 'Erro no servidor ($1)$2'],
+    ['Can’t connect. Check your internet connection or the address', '接続できません。インターネット接続かアドレスを確認してください', 'No se puede conectar. Revisa tu conexión a internet o la dirección', 'Não foi possível conectar. Verifique sua internet ou o endereço'],
+    ['Can’t connect to the server on this computer. Check that the server is running and that browser access (CORS) is allowed', 'このパソコンのサーバーに接続できません。サーバーが動いているか、ブラウザーからのアクセス (CORS) が許可されているか確認してください', 'No se puede conectar con el servidor de esta computadora. Revisa que esté en marcha y que permita el acceso desde el navegador (CORS)', 'Não foi possível conectar ao servidor deste computador. Verifique se ele está rodando e se permite acesso pelo navegador (CORS)'],
+    ['The response was too long and got cut off', '応答が長すぎて途中で切れました', 'La respuesta era demasiado larga y se cortó', 'A resposta era longa demais e foi cortada'],
+    ['Blocked by the safety filter', '安全フィルターでブロックされました', 'Bloqueado por el filtro de seguridad', 'Bloqueado pelo filtro de segurança'],
+    ['No response (${} s). Please try again in a moment', '応答がありません ($1秒)。しばらくしてからもう一度お試しください', 'Sin respuesta ($1 s). Inténtalo de nuevo en un momento', 'Sem resposta ($1 s). Tente de novo daqui a pouco'],
+    ['Unexpected server response format', 'サーバーの応答形式が想定と違います', 'Formato de respuesta del servidor inesperado', 'Formato de resposta do servidor inesperado'],
+    ['No response (15 s)', '応答がありません (15秒)', 'Sin respuesta (15 s)', 'Sem resposta (15 s)'],
+    ['Not an AI engine', 'AI エンジンではありません', 'No es un motor de IA', 'Não é um motor de IA'],
+    ['Waiting', '待機中', 'En espera', 'Aguardando'],
+    ['Spicy Translate: another lyrics-translation extension is also on. Translations may show twice, or the line spacing may be off.', 'Spicy 翻訳: ほかの歌詞翻訳拡張も有効です。翻訳が二重に表示されたり、行間が崩れたりすることがあります。', 'Traducción de Spicy: hay otra extensión de traducción de letras activa. Las traducciones pueden salir dobles o el espaciado puede quedar mal.', 'Tradução do Spicy: há outra extensão de tradução de letras ligada. As traduções podem aparecer em dobro ou o espaçamento pode ficar errado.'],
+    ['Couldn’t translate', '翻訳できませんでした', 'No se pudo traducir', 'Não foi possível traduzir'],
+    ['Translating…', '翻訳中…', 'Traduciendo…', 'Traduzindo…'],
+    [' · ${} line couldn’t be translated', ' · $1行は翻訳できませんでした', ' · $1 línea no se pudo traducir', ' · $1 linha não pôde ser traduzida'],
+    [' · ${} lines couldn’t be translated', ' · $1行は翻訳できませんでした', ' · $1 líneas no se pudieron traducir', ' · $1 linhas não puderam ser traduzidas'],
+    ['Done (${})${}', '完了 ($1)$2', 'Listo ($1)$2', 'Pronto ($1)$2'],
+    ['Error — ', 'エラー — ', 'Error — ', 'Erro — '],
+    ['This song doesn’t need translation', 'この曲は翻訳する必要がありません', 'Esta canción no necesita traducción', 'Esta música não precisa de tradução'],
+    ['Playing on another device, so no translation', '別のデバイスで再生中のため翻訳しません', 'Se reproduce en otro dispositivo, así que no se traduce', 'Tocando em outro aparelho, então não traduz'],
+    ['Nothing is playing', '再生中の曲がありません', 'No se está reproduciendo nada', 'Nada está tocando'],
+    ['Turn on a translation engine first', '先に翻訳エンジンをオンにしてください', 'Primero activa un motor de traducción', 'Primeiro ligue um motor de tradução'],
+    ['This is not a song, so there is nothing to translate', '曲ではないため、翻訳するものがありません', 'No es una canción, así que no hay nada que traducir', 'Isto não é uma música, então não há nada para traduzir'],
+    ['Already translating', 'すでに翻訳中です', 'Ya se está traduciendo', 'Já está traduzindo'],
+    ['Open the lyrics view and press again once the lyrics are showing', '歌詞画面を開き、歌詞が表示されてからもう一度押してください', 'Abre la vista de letras y vuelve a presionar cuando aparezca la letra', 'Abra a tela de letras e aperte de novo quando a letra aparecer'],
+    ['Not a JSON file', 'JSON ファイルではありません', 'No es un archivo JSON', 'Não é um arquivo JSON'],
+    ['Not a backup file from this extension', 'この拡張機能のファイルではありません', 'No es un archivo de esta extensión', 'Não é um arquivo desta extensão'],
+    ['Engines', 'エンジン', 'Motores', 'Motores'],
+    ['Display', '表示', 'Visualización', 'Exibição'],
+    ['‘${}’ has no ${}. Add it, or turn on another engine.', '「$1」に$2がありません。入力するか、別のエンジンをオンにしてください。', 'A “$1” le falta: $2. Agrégalo o activa otro motor.', 'Falta em “$1”: $2. Adicione ou ligue outro motor.'],
+    ['Deleted the saved translation of the current song', 'この曲の保存済み翻訳を削除しました', 'Se eliminó la traducción guardada de la canción actual', 'A tradução salva da música atual foi excluída'],
+    ['Deleted all saved translations', '保存した翻訳をすべて削除しました', 'Se eliminaron todas las traducciones guardadas', 'Todas as traduções salvas foram excluídas'],
+    ['Drag to reorder', 'ドラッグして並べ替え', 'Arrastra para reordenar', 'Arraste para reordenar'],
+    ['Reorder ${} (Up/Down arrow keys)', '$1の順番を変える (上下の矢印キー)', 'Reordenar $1 (flechas arriba/abajo)', 'Reordenar $1 (setas para cima/baixo)'],
+    ['Edit ${}', '$1を編集', 'Editar $1', 'Editar $1'],
+    ['Edit', '編集', 'Editar', 'Editar'],
+    ['Use ${}', '$1を使う', 'Usar $1', 'Usar $1'],
+    ['Add engine', 'エンジンを追加', 'Agregar motor', 'Adicionar motor'],
+    ['Translate only when playing on this computer', 'このパソコンで再生するときだけ翻訳', 'Traducir solo al reproducir en esta computadora', 'Traduzir só ao tocar neste computador'],
+    ['This computer', 'このパソコン', 'Esta computadora', 'Este computador'],
+    ['Another device', '別のデバイス', 'Otro dispositivo', 'Outro aparelho'],
+    ['Unknown', '不明', 'Desconocido', 'Desconhecido'],
+    [' (if unknown, it translates as usual)', ' (不明な場合はいつもどおり翻訳します)', ' (si se desconoce, se traduce como siempre)', ' (se for desconhecido, traduz como sempre)'],
+    ['Does not translate when another device, like a phone, is playing. Now: ${}${}', 'スマホなど別のデバイスで再生しているときは翻訳しません。現在: $1$2', 'No traduce cuando suena en otro dispositivo, como un teléfono. Ahora: $1$2', 'Não traduz quando toca em outro aparelho, como um celular. Agora: $1$2'],
+    ['OK', '正常', 'Bien', 'OK'],
+    ['Key error', 'キーのエラー', 'Error de clave', 'Erro na chave'],
+    ['tokens', 'トークン', 'tokens', 'tokens'],
+    ['requests', 'リクエスト', 'solicitudes', 'solicitações'],
+    ['Remaining ${}: ${} / ${}', '残り$1 $2 / $3', 'Quedan $1: $2 / $3', 'Restam $1: $2 / $3'],
+    ['Tokens ${}${}', 'トークン $1$2', 'Tokens $1$2', 'Tokens $1$2'],
+    ['Per song ${}${}', '1曲あたり $1$2', 'Por canción $1$2', 'Por música $1$2'],
+    ['${} songs · about ${} tokens per song', '$1曲 · 1曲あたり約$2トークン', '$1 canciones · unos $2 tokens por canción', '$1 músicas · cerca de $2 tokens por música'],
+    ['${} songs · about ${} characters per song', '$1曲 · 1曲あたり約$2文字', '$1 canciones · unos $2 caracteres por canción', '$1 músicas · cerca de $2 caracteres por música'],
+    ['${} songs · about ≈ ${} tokens per song', '$1曲 · 1曲あたり約$2トークン (推定)', '$1 canciones · unos $2 tokens por canción (estimado)', '$1 músicas · cerca de $2 tokens por música (estimado)'],
+    ['${} key has problems', 'キー$1個に問題あり', '$1 clave con problemas', '$1 chave com problema'],
+    ['${} keys have problems', 'キー$1個に問題あり', '$1 claves con problemas', '$1 chaves com problema'],
+    ['${} key', 'キー$1個', '$1 clave', '$1 chave'],
+    ['${} keys', 'キー$1個', '$1 claves', '$1 chaves'],
+    ['${}% used (${})', '$1%使用 ($2)', '$1% usado ($2)', '$1% usado ($2)'],
+    ['Off', 'オフ', 'Apagado', 'Desligado'],
+    ['No key', 'キーなし', 'Sin clave', 'Sem chave'],
+    ['No info', '情報なし', 'Sin datos', 'Sem dados'],
+    ['Model changed', 'モデル変更', 'Modelo cambiado', 'Modelo alterado'],
+    ['That model has been retired, so it was switched: ${} → ${}', '提供が終わったモデルのため切り替えました: $1 → $2', 'Ese modelo se retiró, así que se cambió: $1 → $2', 'Esse modelo foi descontinuado, então foi trocado: $1 → $2'],
+    ['Error', 'エラー', 'Error', 'Erro'],
+    ['${} key was rejected. Check the keys under “Edit”.', 'キー$1個が拒否されました。「編集」でキーを確認してください。', 'Se rechazó $1 clave. Revisa las claves en “Editar”.', '$1 chave foi recusada. Confira as chaves em “Editar”.'],
+    ['${} keys were rejected. Check the keys under “Edit”.', 'キー$1個が拒否されました。「編集」でキーを確認してください。', 'Se rechazaron $1 claves. Revisa las claves en “Editar”.', '$1 chaves foram recusadas. Confira as chaves em “Editar”.'],
+    ['Cooling down', '休止中', 'En pausa', 'Em pausa'],
+    ['Retries in ${} s${}', '$1秒後に再開$2', 'Reintenta en $1 s$2', 'Tenta de novo em $1 s$2'],
+    ['Some keys have problems', '一部のキーに問題があります', 'Algunas claves tienen problemas', 'Algumas chaves têm problemas'],
+    ['Near limit', '上限間近', 'Cerca del límite', 'Perto do limite'],
+    ['Ready', '準備完了', 'Preparado', 'Preparado'],
+    [' · ${} failed', ' · 失敗$1回', ' · $1 fallidas', ' · $1 com falha'],
+    ['${} request${}', 'リクエスト$1回$2', '$1 solicitud$2', '$1 solicitação$2'],
+    ['${} requests${}', 'リクエスト$1回$2', '$1 solicitudes$2', '$1 solicitações$2'],
+    ['Tokens ${}${} (in ${} · out ${})', 'トークン $1$2 (入力 $3 · 出力 $4)', 'Tokens $1$2 (entrada $3 · salida $4)', 'Tokens $1$2 (entrada $3 · saída $4)'],
+    ['Remaining ${}: ${} / ${} · as of ${}', '残り$1 $2 / $3 · $4時点', 'Quedan $1: $2 / $3 · a las $4', 'Restam $1: $2 / $3 · às $4'],
+    ['Not used yet', 'まだ使っていません', 'Aún sin usar', 'Ainda não usado'],
+    ['Key ${} ${}', 'キー$1 $2', 'Clave $1 $2', 'Chave $1 $2'],
+    ['No requests yet today.', '今日はまだリクエストがありません。', 'Hoy aún no hay solicitudes.', 'Ainda não há solicitações hoje.'],
+    ['Cooling down · retries in ${} s${}', '休止中 · $1秒後に再開$2', 'En pausa · reintenta en $1 s$2', 'Em pausa · tenta de novo em $1 s$2'],
+    ['Close', '閉じる', 'Cerrar', 'Fechar'],
+    ['This is the built-in engine that needs no key, so there is nothing to set.', 'キー不要の内蔵エンジンなので、設定するものはありません。', 'Es el motor integrado que no necesita clave, así que no hay nada que configurar.', 'Este é o motor integrado que não precisa de chave, então não há nada para configurar.'],
+    ['The address isn’t valid. It must start with https:// (a server on this computer can also use http://localhost)', 'アドレスが正しくありません。https:// で始めてください (このパソコンのサーバーは http://localhost も使えます)', 'La dirección no es válida. Debe empezar con https:// (un servidor en esta computadora también puede usar http://localhost)', 'O endereço não é válido. Deve começar com https:// (um servidor neste computador também pode usar http://localhost)'],
+    ['Enter the server address', 'サーバーのアドレスを入力してください', 'Escribe la dirección del servidor', 'Digite o endereço do servidor'],
+    ['AI service', 'AI サービス', 'Servicio de IA', 'Serviço de IA'],
+    ['Name', '名前', 'Nombre', 'Nome'],
+    ['Engine name', 'エンジン名', 'Nombre del motor', 'Nome do motor'],
+    ['The server must allow this app to connect. For example, for Ollama add ${} to OLLAMA_ORIGINS and restart it.', 'サーバーがこのアプリからの接続を許可している必要があります。例: Ollama は OLLAMA_ORIGINS に $1 を加えて再起動します。', 'El servidor debe permitir que esta app se conecte. Por ejemplo, en Ollama agrega $1 a OLLAMA_ORIGINS y reinícialo.', 'O servidor precisa permitir a conexão deste app. Por exemplo, no Ollama adicione $1 a OLLAMA_ORIGINS e reinicie.'],
+    ['e.g. https://example.com/v1', '例: https://example.com/v1', 'p. ej., https://example.com/v1', 'ex.: https://example.com/v1'],
+    ['Server address', 'サーバーのアドレス', 'Dirección del servidor', 'Endereço do servidor'],
+    [' (can be empty)', ' (空でも可)', ' (puede quedar vacío)', ' (pode ficar vazio)'],
+    [' · ${} key', ' · キー$1個', ' · $1 clave', ' · $1 chave'],
+    [' · ${} keys', ' · キー$1個', ' · $1 claves', ' · $1 chaves'],
+    ['Show', '表示する', 'Mostrar', 'Mostrar'],
+    ['Hide', '隠す', 'Ocultar', 'Ocultar'],
+    ['Get a key ↗', 'キーを取得 ↗', 'Obtener una clave ↗', 'Obter uma chave ↗'],
+    ['Get a key', 'キーを取得', 'Obtener una clave', 'Obter uma chave'],
+    ['Load list', 'リストを読み込む', 'Cargar lista', 'Carregar lista'],
+    ['Gemini model', 'Gemini モデル', 'Modelo de Gemini', 'Modelo do Gemini'],
+    ['Enter the API key first', '先に API キーを入力してください', 'Primero escribe la clave de API', 'Primeiro digite a chave de API'],
+    ['Loading the model list…', 'モデル一覧を読み込み中…', 'Cargando la lista de modelos…', 'Carregando a lista de modelos…'],
+    ['No models available', '使えるモデルがありません', 'No hay modelos disponibles', 'Nenhum modelo disponível'],
+    ['Loaded ${} model', 'モデル$1個を読み込みました', 'Se cargó $1 modelo', '$1 modelo carregado'],
+    ['Loaded ${} models', 'モデル$1個を読み込みました', 'Se cargaron $1 modelos', '$1 modelos carregados'],
+    ['Couldn’t load the model list: ', 'モデル一覧を読み込めませんでした: ', 'No se pudo cargar la lista de modelos: ', 'Não foi possível carregar a lista de modelos: '],
+    ['Model', 'モデル', 'Modelo', 'Modelo'],
+    ['Model name', 'モデル名', 'Nombre del modelo', 'Nome do modelo'],
+    ['Loaded ${} model.', 'モデル$1個を読み込みました。', 'Se cargó $1 modelo.', '$1 modelo carregado.'],
+    ['Loaded ${} models.', 'モデル$1個を読み込みました。', 'Se cargaron $1 modelos.', '$1 modelos carregados.'],
+    ['The model list is empty. Type a name instead.', 'モデル一覧が空です。名前を直接入力してください。', 'La lista de modelos está vacía. Escribe el nombre.', 'A lista de modelos está vazia. Digite o nome.'],
+    ['Slow · safe for limits', '遅い · 上限に余裕', 'Lento · seguro para los límites', 'Lento · seguro para os limites'],
+    ['Normal', '標準', 'Normal', 'Normal'],
+    ['Fast · may hit limits', '速い · 上限に達しやすい', 'Rápido · puede llegar al límite', 'Rápido · pode atingir o limite'],
+    ['Concurrent requests', '同時リクエスト数', 'Solicitudes simultáneas', 'Solicitações simultâneas'],
+    [' · default', ' · 既定', ' · predeterminado', ' · padrão'],
+    ['1 (${})', '1 ($1)', '1 ($1)', '1 ($1)'],
+    ['2 (${})', '2 ($1)', '2 ($1)', '2 ($1)'],
+    ['3 (${})', '3 ($1)', '3 ($1)', '3 ($1)'],
+    ['1 · default (${})', '1 · 既定 ($1)', '1 · predeterminado ($1)', '1 · padrão ($1)'],
+    ['2 · default (${})', '2 · 既定 ($1)', '2 · predeterminado ($1)', '2 · padrão ($1)'],
+    ['3 · default (${})', '3 · 既定 ($1)', '3 · predeterminado ($1)', '3 · padrão ($1)'],
+    ['Test connection', '接続テスト', 'Probar conexión', 'Testar conexão'],
+    ['Enter the model name', 'モデル名を入力してください', 'Escribe el nombre del modelo', 'Digite o nome do modelo'],
+    ['Testing…', 'テスト中…', 'Probando…', 'Testando…'],
+    ['Failed', '失敗', 'Falló', 'Falhou'],
+    [' · all ${} keys', ' · キー$1個すべて', ' · las $1 claves', ' · todas as $1 chaves'],
+    ['✓ Connected${} (${})', '✓ 接続しました$1 ($2)', '✓ Conectado$1 ($2)', '✓ Conectado$1 ($2)'],
+    ['Only ${} of ${} keys connect — ${}', 'キー$2個のうち$1個だけ接続できます — $3', 'Solo se conectan $1 de $2 claves — $3', 'Só $1 de $2 chaves conectam — $3'],
+    ['Add', '追加', 'Agregar', 'Adicionar'],
+    ['Engine saved', 'エンジンを保存しました', 'Motor guardado', 'Motor salvo'],
+    ['Engine added (at the bottom of the list; drag to reorder)', 'エンジンを追加しました (リストの一番下。ドラッグで並べ替え)', 'Motor agregado (al final de la lista; arrastra para reordenar)', 'Motor adicionado (no fim da lista; arraste para reordenar)'],
+    ['Delete', '削除', 'Eliminar', 'Excluir'],
+    ['Press again to delete', 'もう一度押すと削除', 'Presiona otra vez para eliminar', 'Aperte de novo para excluir'],
+    ['Engine deleted', 'エンジンを削除しました', 'Motor eliminado', 'Motor excluído'],
+    ['Name (auto if empty)', '名前 (空なら自動)', 'Nombre (automático si está vacío)', 'Nome (automático se vazio)'],
+    ['Service', 'サービス', 'Servicio', 'Serviço'],
+    ['Rewritten naturally, the way an English song lyric would read.', '英語の歌詞のように自然に書き直します。', 'Reescrita con naturalidad, como se leería la letra de una canción en inglés.', 'Reescrita com naturalidade, como se lê a letra de uma música em inglês.'],
+    ['Translation style', '翻訳スタイル', 'Estilo de traducción', 'Estilo de tradução'],
+    ['Translate to', '翻訳先', 'Traducir al', 'Traduzir para'],
+    ['Review', '校正', 'Revisión', 'Revisão'],
+    ['UI', '画面', 'Interfaz', 'Interface'],
+    ['Don’t translate ad-lib lines', '合いの手はそのままにする', 'No traducir los ad-libs', 'Não traduzir os ad-libs'],
+    ['Look up Korean spellings of names', '名前のハングル表記を調べる', 'Buscar cómo se escriben los nombres en coreano', 'Buscar como os nomes são escritos em coreano'],
+    ['Looks up how this song’s artists and producers are written in Korean on Wikidata.', 'この曲のアーティストと制作者の名前の韓国語表記をウィキデータで調べます。', 'Busca en Wikidata cómo se escriben en coreano los artistas y productores de esta canción.', 'Busca no Wikidata como os artistas e produtores desta música são escritos em coreano.'],
+    ['Test', 'テスト', 'Prueba', 'Teste'],
+    ['Lines like “Yeah”, “Oh” or “Ha ha” are left as they are.', '「Yeah」「Oh」「Ha ha」のような行は翻訳しません。', 'Las líneas como “Yeah”, “Oh” o “Ha ha” se dejan como están.', 'Linhas como “Yeah”, “Oh” ou “Ha ha” ficam como estão.'],
+    ['Fixes awkward lines in one more pass after translating (1 extra request)', '翻訳後に不自然な行をもう一度直します (リクエストが1回増えます)', 'Corrige las líneas poco naturales en una pasada más tras traducir (1 solicitud adicional)', 'Corrige as linhas pouco naturais em mais uma passada após traduzir (1 solicitação a mais)'],
+    ['Translate into', '翻訳する言語', 'Traducir a', 'Traduzir para'],
+    ['Language', '言語', 'Idioma', 'Idioma'],
+    ['Today', '今日', 'Hoy', 'Hoje'],
+    ['Yesterday', '昨日', 'Ayer', 'Ontem'],
+    ['Choose your languages', '言語を選んでください', 'Elige tus idiomas', 'Escolha seus idiomas'],
+    ['Translates into English (non-English songs only)', '英語に翻訳します (英語以外の曲のみ)', 'Traduce al inglés (solo canciones que no están en inglés)', 'Traduz para o inglês (só músicas que não estão em inglês)'],
+    ['Translates into Korean', '韓国語に翻訳します', 'Traduce al coreano', 'Traduz para o coreano'],
+    ['Translates into Japanese (non-Japanese lines only)', '日本語に翻訳します (日本語以外の行のみ)', 'Traduce al japonés (solo líneas que no están en japonés)', 'Traduz para o japonês (só linhas que não estão em japonês)'],
+    ['Translates into Spanish (non-Spanish lines only)', 'スペイン語に翻訳します (スペイン語以外の行のみ)', 'Traduce al español (solo líneas que no están en español)', 'Traduz para o espanhol (só linhas que não estão em espanhol)'],
+    ['Translates into Brazilian Portuguese (non-Portuguese lines only)', 'ポルトガル語 (ブラジル) に翻訳します (ポルトガル語以外の行のみ)', 'Traduce al portugués de Brasil (solo líneas que no están en portugués)', 'Traduz para o português do Brasil (só linhas que não estão em português)'],
+    ['With 日本語, only non-Japanese lines are translated; Japanese lines stay as they are. Each language keeps its own saved translations.', '日本語では、日本語以外の行だけを翻訳し、日本語の行はそのまま残します。保存した翻訳は言語ごとに分かれています。', 'Con 日本語 solo se traducen las líneas que no están en japonés; las que ya lo están se dejan igual. Cada idioma guarda sus propias traducciones.', 'Com 日本語, só as linhas que não estão em japonês são traduzidas; as que já estão ficam como estão. Cada idioma guarda suas próprias traduções.'],
+    ['With Español, only non-Spanish lines are translated; Spanish lines stay as they are. Each language keeps its own saved translations.', 'Español では、スペイン語以外の行だけを翻訳し、スペイン語の行はそのまま残します。保存した翻訳は言語ごとに分かれています。', 'Con Español solo se traducen las líneas que no están en español; las que ya lo están se dejan igual. Cada idioma guarda sus propias traducciones.', 'Com Español, só as linhas que não estão em espanhol são traduzidas; as que já estão ficam como estão. Cada idioma guarda suas próprias traduções.'],
+    ['With Português (Brasil), only non-Portuguese lines are translated; Portuguese lines stay as they are. Each language keeps its own saved translations.', 'Português (Brasil) では、ポルトガル語以外の行だけを翻訳し、ポルトガル語の行はそのまま残します。保存した翻訳は言語ごとに分かれています。', 'Con Português (Brasil) solo se traducen las líneas que no están en portugués; las que ya lo están se dejan igual. Cada idioma guarda sus propias traducciones.', 'Com Português (Brasil), só as linhas que não estão em português são traduzidas; as que já estão ficam como estão. Cada idioma guarda suas próprias traduções.'],
+    ['Rewritten naturally, the way a Japanese song lyric would read.', '日本語の歌詞のように自然に書き直します。', 'Reescrita con naturalidad, como se leería la letra de una canción japonesa.', 'Reescrita com naturalidade, como se lê a letra de uma música japonesa.'],
+    ['Rewritten naturally, the way a Spanish-language song lyric would read.', 'スペイン語の歌詞のように自然に書き直します。', 'Reescrita con naturalidad, como se leería la letra de una canción en español.', 'Reescrita com naturalidade, como se lê a letra de uma música em espanhol.'],
+    ['Rewritten naturally, the way a Brazilian song lyric would read.', 'ブラジルの歌詞のように自然に書き直します。', 'Reescrita con naturalidad, como se leería la letra de una canción brasileña.', 'Reescrita com naturalidade, como se lê a letra de uma música brasileira.'],
+    ['Each language keeps its own saved translations.', '保存した翻訳は言語ごとに分かれています。', 'Cada idioma guarda sus propias traducciones.', 'Cada idioma guarda suas próprias traduções.'],
+    ['With English, only non-English lines are translated; English lines stay as they are. Each language keeps its own saved translations.', 'English では、英語以外の行だけを翻訳し、英語の行はそのまま残します。保存した翻訳は言語ごとに分かれています。', 'Con English solo se traducen las líneas que no están en inglés; las que ya lo están se dejan igual. Cada idioma guarda sus propias traducciones.', 'Com English, só as linhas que não estão em inglês são traduzidas; as que já estão ficam como estão. Cada idioma guarda suas próprias traduções.'],
+    ['Options', 'オプション', 'Opciones', 'Opções'],
+    ['Line spacing', '行間', 'Espaciado', 'Espaço'],
+    ['Default', '標準', 'Normal', 'Padrão'],
+    ['Wide', '広い', 'Amplio', 'Amplo'],
+    ['Wider', 'とても広い', 'Más amplio', 'Mais amplo'],
+    ['Slightly wide', '少し広い', 'Algo amplio', 'Um pouco amplo'],
+    ['Shift + click: settings', 'Shift + クリック: 設定', 'Shift + clic: configuración', 'Shift + clique: configurações'],
+    ['Always', '常に', 'Siempre', 'Sempre'],
+    ['Hidden', '非表示', 'Oculto', 'Oculto'],
+    ['Shown', '表示中', 'Visible', 'Visível'],
+    ['Text size', '文字サイズ', 'Tamaño', 'Tamanho'],
+    ['Large', '大きい', 'Grande', 'Grande'],
+    ['Larger', 'とても大きい', 'Más grande', 'Maior'],
+    ['Brightness', '明るさ', 'Brillo', 'Brilho'],
+    ['Bright', '明るい', 'Brillante', 'Claro'],
+    ['Brighter', 'とても明るい', 'Más brillante', 'Mais claro'],
+    ['Nearby blur', '前後のぼかし', 'Desenfoque', 'Desfoque'],
+    ['Strong', '強い', 'Fuerte', 'Forte'],
+    ['Stronger', 'とても強い', 'Más fuerte', 'Mais forte'],
+    ['Saved songs', '保存した曲', 'Canciones', 'Músicas'],
+    ['Saved size (approx.)', '保存サイズ (約)', 'Tamaño (aprox.)', 'Tamanho (aprox.)'],
+    ['Search by song title or artist', '曲名またはアーティストで検索', 'Buscar por canción o artista', 'Buscar por música ou artista'],
+    ['Search saved lyrics', '保存した歌詞を検索', 'Buscar en las letras guardadas', 'Buscar nas letras salvas'],
+    ['Show more', 'もっと見る', 'Mostrar más', 'Mostrar mais'],
+    ['No saved translations yet.\nTranslate a song with the translation button in the lyrics view and it will show up here.', '保存した翻訳はまだありません。\n歌詞画面の翻訳ボタンで曲を翻訳すると、ここに表示されます。', 'Aún no hay traducciones guardadas.\nTraduce una canción con el botón de traducción en la vista de letras y aparecerá aquí.', 'Ainda não há traduções salvas.\nTraduza uma música com o botão de tradução na tela de letras e ela aparecerá aqui.'],
+    ['lines', '行', 'líneas', 'linhas'],
+    ['Edited ${} line', '$1行編集済み', '$1 línea editada', '$1 linha editada'],
+    ['Edited ${} lines', '$1行編集済み', '$1 líneas editadas', '$1 linhas editadas'],
+    ['Untitled', '無題', 'Sin título', 'Sem título'],
+    ['View lyrics of ${}', '$1の歌詞を見る', 'Ver la letra de $1', 'Ver a letra de $1'],
+    ['Playing', '再生中', 'Reproduciendo', 'Tocando'],
+    ['Play this song', 'この曲を再生', 'Reproducir esta canción', 'Tocar esta música'],
+    ['Pause', '一時停止', 'Pausar', 'Pausar'],
+    ['Resume', '再開', 'Reanudar', 'Retomar'],
+    ['Couldn’t play this song', 'この曲を再生できませんでした', 'No se pudo reproducir esta canción', 'Não foi possível tocar esta música'],
+    [' · ${} song', ' · $1曲', ' · $1 canción', ' · $1 música'],
+    [' · ${} songs', ' · $1曲', ' · $1 canciones', ' · $1 músicas'],
+    ['Loading…', '読み込み中…', 'Cargando…', 'Carregando…'],
+    ['No songs match “${}”.', '「$r1」に一致する曲はありません。', 'Ninguna canción coincide con “$r1”.', 'Nenhuma música corresponde a “$r1”.'],
+    ['Most recently translated · ${} song', '翻訳が新しい順 · $1曲', 'Traducidas más recientes · $1 canción', 'Traduzidas mais recentes · $1 música'],
+    ['Most recently translated · ${} songs', '翻訳が新しい順 · $1曲', 'Traducidas más recientes · $1 canciones', 'Traduzidas mais recentes · $1 músicas'],
+    ['Show more (${} more song)', 'もっと見る (残り$1曲)', 'Mostrar más ($1 canción más)', 'Mostrar mais (mais $1 música)'],
+    ['Show more (${} more songs)', 'もっと見る (残り$1曲)', 'Mostrar más ($1 canciones más)', 'Mostrar mais (mais $1 músicas)'],
+    ['Deleted the saved translation', '保存済みの翻訳を削除しました', 'Se eliminó la traducción guardada', 'A tradução salva foi excluída'],
+    ['Copy', 'コピー', 'Copiar', 'Copiar'],
+    ['Copied', 'コピーしました', 'Copiado', 'Copiado'],
+    ['Couldn’t copy', 'コピーできませんでした', 'No se pudo copiar', 'Não foi possível copiar'],
+    ['added', '追加済み', 'agregado', 'adicionado'],
+    ['Free web translation, no key needed. Translation only (no styles or review).', 'キー不要の無料ウェブ翻訳です。翻訳のみ (スタイルと校正はありません)。', 'Traducción web gratuita, sin clave. Solo traduce (sin estilos ni revisión).', 'Tradução web gratuita, sem chave. Só traduz (sem estilos nem revisão).'],
+    ['Needs a key. Goes through a relay server. Natural everyday translation', 'キーが必要です。中継サーバーを通ります。自然な日常の翻訳', 'Necesita una clave. Pasa por un servidor intermedio. Traducción cotidiana natural', 'Precisa de chave. Passa por um servidor intermediário. Tradução natural do dia a dia'],
+    ['Not agreed', '未同意', 'Sin aceptar', 'Não aceito'],
+    ['Skipped: you haven’t agreed to the relay notice. Open “Edit” and agree first.', 'スキップ中: 中継の案内にまだ同意していません。「編集」を開いて同意してください。', 'Omitido: no has aceptado el aviso del servidor intermedio. Abre “Editar” y acéptalo.', 'Pulado: você ainda não aceitou o aviso do servidor intermediário. Abra “Editar” e aceite.'],
+    ['Relay address', '中継アドレス', 'Dirección del servidor intermedio', 'Endereço do servidor intermediário'],
+    ['Put {url} where the DeepL address goes. Leave empty to use the Spicetify public relay.', 'DeepL のアドレスが入る場所に {url} と書いてください。空にすると Spicetify の公開中継を使います。', 'Pon {url} donde va la dirección de DeepL. Déjalo vacío para usar el servidor público de Spicetify.', 'Coloque {url} onde vai o endereço do DeepL. Deixe vazio para usar o servidor público do Spicetify.'],
+    ['Use my own relay server', '自分の中継サーバーを使う', 'Usar mi propio servidor intermedio', 'Usar meu próprio servidor intermediário'],
+    ['I agree that my lyric lines and DeepL key go through the Spicetify public relay', '歌詞の行と DeepL キーが Spicetify の公開中継を通ることに同意します', 'Acepto que mis líneas de letra y mi clave de DeepL pasen por el servidor público de Spicetify', 'Aceito que minhas linhas de letra e minha chave do DeepL passem pelo servidor público do Spicetify'],
+    ['I agree that my lyric lines and DeepL key go through the relay I entered', '歌詞の行と DeepL キーが入力した中継を通ることに同意します', 'Acepto que mis líneas de letra y mi clave de DeepL pasen por el servidor que escribí', 'Aceito que minhas linhas de letra e minha chave do DeepL passem pelo servidor que digitei'],
+    ['Your lyric lines and your DeepL key go through the relay address you entered. Song title and artist are not sent.', '歌詞の行と DeepL キーは、入力した中継アドレスを通ります。曲名とアーティスト名は送りません。', 'Las líneas de letra y tu clave de DeepL pasan por la dirección que escribiste. No se envían el título ni el artista.', 'As linhas de letra e sua chave do DeepL passam pelo endereço que você digitou. O título e o artista não são enviados.'],
+    ['Your lyric lines and your DeepL key go through the Spicetify public relay (cors-proxy.spicetify.app), a server run by someone else, not by this extension. Song title and artist are not sent. It cannot be turned on without this.', '歌詞の行と DeepL キーは Spicetify の公開中継 (cors-proxy.spicetify.app) を通ります。この拡張ではなく、別の人が運営するサーバーです。曲名とアーティスト名は送りません。同意しないとオンにできません。', 'Las líneas de letra y tu clave de DeepL pasan por el servidor público de Spicetify (cors-proxy.spicetify.app), que administra otra persona, no esta extensión. No se envían el título ni el artista. Sin aceptarlo no se puede activar.', 'As linhas de letra e sua chave do DeepL passam pelo servidor público do Spicetify (cors-proxy.spicetify.app), mantido por outra pessoa, não por esta extensão. O título e o artista não são enviados. Sem aceitar, não dá para ligar.'],
+    ['A free key (ending in :fx) is available with a DeepL API Free plan. Stored only on this computer.', 'DeepL API Free プランで無料キー (末尾が :fx) を取得できます。キーはこのパソコンにだけ保存されます。', 'Con el plan DeepL API Free hay una clave gratuita (termina en :fx). Se guarda solo en esta computadora.', 'Com o plano DeepL API Free há uma chave gratuita (termina em :fx). Ela fica salva só neste computador.'],
+    ['Agree to the notice first', '先に案内に同意してください', 'Primero acepta el aviso', 'Primeiro aceite o aviso'],
+    ['The relay address must start with https:// and contain {url}', '中継アドレスは https:// で始まり、{url} を含む必要があります', 'La dirección debe empezar con https:// y contener {url}', 'O endereço deve começar com https:// e conter {url}'],
+    ['DeepL is on', 'DeepL をオンにしました', 'DeepL está activado', 'O DeepL está ligado'],
+    ['DeepL saved', 'DeepL を保存しました', 'DeepL guardado', 'DeepL salvo'],
+    ['${} characters', '$1文字', '$1 caracteres', '$1 caracteres'],
+    ['${} characters sent', '$1文字を送信', '$1 caracteres enviados', '$1 caracteres enviados'],
+    ['This translator has no styles', 'この翻訳機にはスタイルがありません', 'Este traductor no tiene estilos', 'Este tradutor não tem estilos'],
+    ['DeepL did not answer in time', 'DeepL が時間内に応答しませんでした', 'DeepL no respondió a tiempo', 'O DeepL não respondeu a tempo'],
+    ['Can’t connect to DeepL through your relay address', '入力した中継アドレスから DeepL に接続できません', 'No se puede conectar con DeepL a través de tu servidor intermedio', 'Não foi possível conectar ao DeepL pelo seu servidor intermediário'],
+    ['Can’t connect to DeepL through the Spicetify relay server', 'Spicetify の中継サーバーから DeepL に接続できません', 'No se puede conectar con DeepL a través del servidor de Spicetify', 'Não foi possível conectar ao DeepL pelo servidor do Spicetify'],
+    ['This key belongs to the other DeepL address', 'このキーはもう一方の DeepL アドレス用です', 'Esta clave es de la otra dirección de DeepL', 'Esta chave é do outro endereço do DeepL'],
+    ['DeepL usage limit used up (456)${}', 'DeepL の使用上限に達しました (456)$1', 'Se agotó el límite de uso de DeepL (456)$1', 'O limite de uso do DeepL acabou (456)$1'],
+    ['Unexpected DeepL response', 'DeepL の応答が想定と違います', 'Respuesta de DeepL inesperada', 'Resposta do DeepL inesperada'],
+    ['DeepL returned a different number of lines', 'DeepL から返ってきた行数が違います', 'DeepL devolvió un número distinto de líneas', 'O DeepL devolveu um número diferente de linhas'],
+    ['DeepL request failed', 'DeepL へのリクエストに失敗しました', 'Falló la solicitud a DeepL', 'Falha na solicitação ao DeepL'],
+    ['Rename', '名前を変更', 'Cambiar nombre', 'Renomear'],
+    ['Refresh list', 'リストを更新', 'Actualizar lista', 'Atualizar lista'],
+    ['Today ${} request', '今日 リクエスト$1回', 'Hoy $1 solicitud', 'Hoje $1 solicitação'],
+    ['Today ${} requests', '今日 リクエスト$1回', 'Hoy $1 solicitudes', 'Hoje $1 solicitações'],
+    ['Delete engine', 'エンジンを削除', 'Eliminar motor', 'Excluir motor'],
+    ['Checking the key…', 'キーを確認中…', 'Comprobando la clave…', 'Verificando a chave…'],
+    ['Not connected · ${}', '未接続 · $1', 'Sin conexión · $1', 'Sem conexão · $1'],
+    ['Delete this engine?', 'このエンジンを削除しますか？', '¿Eliminar este motor?', 'Excluir este motor?'],
+    ['Connected (${})', '接続済み ($1)', 'Conectado ($1)', 'Conectado ($1)'],
+    ['Connected', '接続済み', 'Conectado', 'Conectado'],
+    ['Models: ${}', 'モデル: $1', 'Modelos: $1', 'Modelos: $1'],
+    ['Refresh', '更新', 'Actualizar', 'Atualizar'],
+    ['The top engine translates first. If it fails, the next one takes over.', '上のエンジンから順に翻訳し、失敗したら次のエンジンが引き継ぎます。', 'Traduce primero el motor de arriba. Si falla, sigue el siguiente.', 'O motor de cima traduz primeiro. Se falhar, o próximo assume.'],
+    ['Translation quality', '翻訳の品質', 'Calidad de traducción', 'Qualidade da tradução'],
+    ['Delete this engine', 'このエンジンを削除', 'Eliminar este motor', 'Excluir este motor'],
+    ['No key needed', 'キー不要', 'No necesita clave', 'Não precisa de chave'],
+    ['Needs a key (relay server)', 'キーが必要 (中継サーバー)', 'Necesita clave (servidor intermedio)', 'Precisa de chave (servidor intermediário)'],
+    ['No engine is on yet', 'オンのエンジンがありません', 'Ningún motor activado', 'Nenhum motor ligado'],
+    ['Add a free Gemini key, or turn on Google Translate, and translation starts right away.', '無料の Gemini キーを追加するか、Google 翻訳をオンにすると、すぐに翻訳が始まります。', 'Agrega una clave gratuita de Gemini o activa Google Traductor y la traducción empieza enseguida.', 'Adicione uma chave gratuita do Gemini ou ligue o Google Tradutor e a tradução começa na hora.'],
+    ['Add a Gemini key', 'Gemini キーを追加', 'Agregar una clave de Gemini', 'Adicionar uma chave do Gemini'],
+    ['Turn on Google Translate', 'Google 翻訳をオンにする', 'Activar Google Traductor', 'Ligar o Google Tradutor'],
+    ['Languages set to match Spotify (${})', '言語を Spotify に合わせました ($1)', 'Idiomas ajustados según Spotify ($1)', 'Idiomas ajustados conforme o Spotify ($1)'],
+    ['Interface language', '表示言語', 'Idioma de la interfaz', 'Idioma da interface'],
+    ['More', 'その他のメニュー', 'Más', 'Mais'],
+    ['Export lyrics', '歌詞を書き出す', 'Exportar letras', 'Exportar letras'],
+    ['Import lyrics', '歌詞を読み込む', 'Importar letras', 'Importar letras'],
+    ['Import backup', 'バックアップを読み込む', 'Importar copia de seguridad', 'Importar backup'],
+    ['Press again', 'もう一度押す', 'Presiona otra vez', 'Aperte de novo'],
+    ['Copy lyrics', '歌詞をコピー', 'Copiar la letra', 'Copiar a letra'],
+    ['AI sent', 'AI の回答', 'La IA envió', 'A IA enviou'],
+    ['Lines', '行ごと', 'Líneas', 'Linhas'],
+    ['Translation', '翻訳', 'Traducción', 'Tradução'],
+    ['Delete this song’s translation', 'この曲の翻訳を削除', 'Eliminar la traducción de esta canción', 'Excluir a tradução desta música'],
+    ['Retranslate this line', 'この行を再翻訳', 'Retraducir esta línea', 'Retraduzir esta linha'],
+    ['Change', '変更', 'Cambiar', 'Alterar'],
+    ['Translated', '翻訳済み', 'Traducido', 'Traduzido'],
+    ['Review: ${} line ›', '校正: $1行 ›', 'Revisión: $1 línea ›', 'Revisão: $1 linha ›'],
+    ['Review: ${} lines ›', '校正: $1行 ›', 'Revisión: $1 líneas ›', 'Revisão: $1 linhas ›'],
+    ['Translation log', '翻訳の記録', 'Registro de traducciones', 'Registro de traduções'],
+    ['Every translation: version, style, model, tokens and failures. Kept after restart (last 50), never in backups. API keys are hidden.', 'すべての翻訳のバージョン、スタイル、モデル、トークン、失敗を表示します。再起動後も残り (最新50件)、バックアップには入りません。API キーは隠されます。', 'Cada traducción: versión, estilo, modelo, tokens y fallos. Se conserva al reiniciar (las últimas 50) y nunca entra en las copias. Las claves de API se ocultan.', 'Cada tradução: versão, estilo, modelo, tokens e falhas. Fica após reiniciar (as últimas 50) e nunca entra nos backups. As chaves de API ficam ocultas.'],
+    ['No translations recorded yet', '翻訳の記録はまだありません', 'Aún no hay traducciones registradas', 'Ainda não há traduções registradas'],
+    ['Copy last 5', '最新5件をコピー', 'Copiar las últimas 5', 'Copiar as últimas 5'],
+    ['Copy this one', 'この記録をコピー', 'Copiar esta', 'Copiar esta'],
+    ['Save lyrics file', '歌詞をファイルに保存', 'Guardar archivo de letras', 'Salvar arquivo de letras'],
+    ['Copy with all lines', '全行を含めてコピー', 'Copiar con todas las líneas', 'Copiar com todas as linhas'],
+    ['All lyrics and translations', 'すべての歌詞と翻訳', 'Todas las letras y traducciones', 'Todas as letras e traduções'],
+    ['(no translation)', '(翻訳なし)', '(sin traducción)', '(sem tradução)'],
+    ['Clear all', 'すべて消去', 'Borrar todo', 'Limpar tudo'],
+    ['Press again to clear', 'もう一度押すと消去', 'Presiona otra vez para borrar', 'Aperte de novo para limpar'],
+    ['Cleared', '消去しました', 'Borrado', 'Limpo'],
+    ['Partly failed', '一部失敗', 'Fallo parcial', 'Falha parcial'],
+    ['Cancelled', 'キャンセル済み', 'Cancelado', 'Cancelado'],
+    ['Running', '実行中', 'En curso', 'Em andamento'],
+    ['Done', '完了', 'Listo', 'Pronto'],
+    ['One line', '1行', 'Una línea', 'Uma linha'],
+    ['Version', 'バージョン', 'Versión', 'Versão'],
+    ['Style', 'スタイル', 'Estilo', 'Estilo'],
+    ['Requests', 'リクエスト', 'Solicitudes', 'Solicitações'],
+    ['Tokens', 'トークン', 'Tokens', 'Tokens'],
+    ['Time', '時間', 'Tiempo', 'Tempo'],
+    ['(estimated)', '(推定)', '(estimado)', '(estimado)'],
+    ['retry ${}', '再試行$1回目', 'reintento $1', 'nova tentativa $1'],
+    ['${} lines', '$1行', '$1 líneas', '$1 linhas'],
+    ['${} line', '$1行', '$1 línea', '$1 linha'],
+    ['Errors', 'エラー', 'Errores', 'Erros'],
+    ['Lines the cleanup changed (AI sent → shown)', '整形で変わった行 (AI の回答 → 表示)', 'Líneas que cambió la limpieza (enviado por la IA → mostrado)', 'Linhas alteradas pela limpeza (enviado pela IA → exibido)'],
+    ['Shown:', '表示:', 'Se muestra:', 'Exibido:'],
+    ['Nothing needed translating', '翻訳が必要な行はありませんでした', 'No había nada que traducir', 'Não havia nada para traduzir'],
+    ['Failure log', '失敗の記録', 'Registro de fallos', 'Registro de falhas'],
+    ['${} lines couldn’t be translated', '$1行を翻訳できませんでした', '$1 líneas no se pudieron traducir', '$1 linhas não puderam ser traduzidas'],
+    ['${} line couldn’t be translated', '$1行を翻訳できませんでした', '$1 línea no se pudo traducir', '$1 linha não pôde ser traduzida'],
+    ['Left in English', '英語のまま残りました', 'Quedó en inglés', 'Ficou em inglês'],
+    ['Same as the original', '原文と同じです', 'Igual que el original', 'Igual ao original'],
+    ['Not in the answer', '回答に含まれていませんでした', 'No estaba en la respuesta', 'Não estava na resposta'],
+    ['asked ${} times', '$1回リクエスト', 'se pidió $1 veces', 'pedido $1 vezes'],
+    ['asked ${} time', '$1回リクエスト', 'se pidió $1 vez', 'pedido $1 vez'],
+    ['AI sent:', 'AI の回答:', 'La IA envió:', 'A IA enviou:'],
+    ['and ${} more', 'ほか$1行', 'y $1 más', 'e mais $1'],
+    ['Unknown song', '不明な曲', 'Canción desconocida', 'Música desconhecida'],
+    ['Filter lines', '行を絞り込む', 'Filtrar líneas', 'Filtrar linhas'],
+    ['All', 'すべて', 'Todas', 'Todas'],
+    ['Edited by you', '自分で編集', 'Editadas por ti', 'Editadas por você'],
+    ['Changed by review', '校正で変更', 'Cambiadas por la revisión', 'Alteradas pela revisão'],
+    ['${} line edited by you', '自分で編集した行 $1', '$1 línea editada por ti', '$1 linha editada por você'],
+    ['${} lines edited by you', '自分で編集した行 $1', '$1 líneas editadas por ti', '$1 linhas editadas por você'],
+    ['${} line fixed by review', '校正で直した行 $1', '$1 línea corregida por la revisión', '$1 linha corrigida pela revisão'],
+    ['${} lines fixed by review', '校正で直した行 $1', '$1 líneas corregidas por la revisión', '$1 linhas corrigidas pela revisão'],
+    ['Click to edit the translation', 'クリックして翻訳を編集', 'Haz clic para editar la traducción', 'Clique para editar a tradução'],
+    ['Edit line ${}', '$1行目を編集', 'Editar la línea $1', 'Editar a linha $1'],
+    ['Restored ${} line to the translation from before the review', '$1行を校正前の翻訳に戻しました', 'Se restauró $1 línea a la traducción anterior a la revisión', '$1 linha voltou à tradução anterior à revisão'],
+    ['Restored ${} lines to the translation from before the review', '$1行を校正前の翻訳に戻しました', 'Se restauraron $1 líneas a la traducción anterior a la revisión', '$1 linhas voltaram à tradução anterior à revisão'],
+    ['Nothing to restore (the translation changed in the meantime)', '戻すものがありません (その間に翻訳が変わりました)', 'No hay nada que restaurar (la traducción cambió mientras tanto)', 'Nada para restaurar (a tradução mudou nesse meio-tempo)'],
+    ['Lines fixed by review', '校正で直した行', 'Líneas corregidas por la revisión', 'Linhas corrigidas pela revisão'],
+    ['Lines you edited', '自分で編集した行', 'Líneas que editaste', 'Linhas que você editou'],
+    ['Restore the pre-review translation: ${}', '校正前の翻訳に戻す: $r1', 'Restaurar la traducción anterior a la revisión: $r1', 'Restaurar a tradução anterior à revisão: $r1'],
+    ['Restore', '元に戻す', 'Restaurar', 'Restaurar'],
+    ['Before', '変更前', 'Antes', 'Antes'],
+    [' (edited translation)', ' (編集した翻訳)', ' (traducción editada)', ' (tradução editada)'],
+    ['Edit translation: ${} (edited translation)', '翻訳を編集: $r1 (編集した翻訳)', 'Editar traducción: $r1 (traducción editada)', 'Editar tradução: $r1 (tradução editada)'],
+    ['Edit translation: ${}', '翻訳を編集: $r1', 'Editar traducción: $r1', 'Editar tradução: $r1'],
+    ['You can edit a song that is being translated once it finishes', '翻訳中の曲は、終わってから編集できます', 'Podrás editar la canción cuando termine de traducirse', 'Você poderá editar a música quando a tradução terminar'],
+    ['Edit translation', '翻訳を編集', 'Editar traducción', 'Editar tradução'],
+    ['Enter to save · Tab for next line · Esc to cancel', 'Enter で保存 · Tab で次の行 · Esc でキャンセル', 'Enter para guardar · Tab para la siguiente línea · Esc para cancelar', 'Enter para salvar · Tab para a próxima linha · Esc para cancelar'],
+    ['Cancel', 'キャンセル', 'Cancelar', 'Cancelar'],
+    ['Delete all saved translations?', '保存した翻訳をすべて削除しますか？', '¿Eliminar todas las traducciones guardadas?', 'Excluir todas as traduções salvas?'],
+    ['Delete this song’s translation?', 'この曲の翻訳を削除しますか？', '¿Eliminar la traducción de esta canción?', 'Excluir a tradução desta música?'],
+    ['Reset all edited lines to the original?', '編集した行をすべて元に戻しますか？', '¿Restablecer todas las líneas editadas?', 'Redefinir todas as linhas editadas?'],
+    ['Undo all review fixes?', '校正での修正をすべて取り消しますか？', '¿Deshacer todas las correcciones de la revisión?', 'Desfazer todas as correções da revisão?'],
+    ['Delete all', 'すべて削除', 'Eliminar todo', 'Excluir tudo'],
+    ['Reset', 'リセット', 'Restablecer', 'Redefinir'],
+    ['Undo', '取り消す', 'Deshacer', 'Desfazer'],
+    ['Saved translations', '保存した翻訳', 'Traducciones guardadas', 'Traduções salvas'],
+    ['Start translating', '翻訳を始める', 'Empezar a traducir', 'Começar a traduzir'],
+    ['When to translate', '翻訳のタイミング', 'Cuándo traducir', 'Quando traduzir'],
+    ['Keep translating', '続けて翻訳', 'Seguir traduciendo', 'Continuar traduzindo'],
+    ['Show right away', 'すぐに表示', 'Mostrar enseguida', 'Mostrar na hora'],
+    ['View translation', '翻訳を見る', 'Ver traducción', 'Ver tradução'],
+    ['Settings', '設定', 'Configuración', 'Configurações'],
+    ['API keys are not included', 'API キーは含まれません', 'Las claves de API no se incluyen', 'As chaves de API não são incluídas'],
+    ['Songs and their translations', '曲とその翻訳', 'Canciones y sus traducciones', 'Músicas e suas traduções'],
+    ['Engines, style and display', 'エンジン、スタイル、表示', 'Motores, estilo y visualización', 'Motores, estilo e exibição'],
+    ['Imported settings', '設定を読み込みました', 'Configuración importada', 'Configurações importadas'],
+    ['Go back to the translation from before editing', '編集前の翻訳に戻します', 'Volver a la traducción anterior a la edición', 'Voltar à tradução anterior à edição'],
+    ['Retranslate', '再翻訳', 'Retraducir', 'Retraduzir'],
+    ['Engine for retranslation', '再翻訳に使うエンジン', 'Motor para retraducir', 'Motor para retraduzir'],
+    ['Style for retranslation', '再翻訳のスタイル', 'Estilo para retraducir', 'Estilo para retraduzir'],
+    ['Google Translate has no styles', 'Google 翻訳にはスタイルがありません', 'Google Traductor no tiene estilos', 'O Google Tradutor não tem estilos'],
+    ['Translate', '翻訳する', 'Traducir', 'Traduzir'],
+    ['Sends the whole song as context · 1 request', '曲全体を文脈として送ります · リクエスト1回', 'Envía toda la canción como contexto · 1 solicitud', 'Envia a música inteira como contexto · 1 solicitação'],
+    ['Couldn’t translate · ', '翻訳できませんでした · ', 'No se pudo traducir · ', 'Não foi possível traduzir · '],
+    ['Apply', '適用', 'Aplicar', 'Aplicar'],
+    ['Replaced with the retranslation', '再翻訳した内容に置き換えました', 'Reemplazada por la retraducción', 'Substituída pela retradução'],
+    ['Now', '現在', 'Ahora', 'Agora'],
+    ['New translation', '新しい翻訳', 'Traducción nueva', 'Nova tradução'],
+    ['Same as the current translation', '今の翻訳と同じです', 'Igual que la traducción actual', 'Igual à tradução atual'],
+    ['If you apply it, the line is saved as edited by you', '適用すると、自分で編集した行として保存されます', 'Si la aplicas, la línea se guarda como editada por ti', 'Se aplicar, a linha é salva como editada por você'],
+    ['Saving…', '保存中…', 'Guardando…', 'Salvando…'],
+    ['Couldn’t save. The saved translation was changed or deleted', '保存できませんでした。保存済みの翻訳が変更または削除されています', 'No se pudo guardar. La traducción guardada cambió o se eliminó', 'Não foi possível salvar. A tradução salva mudou ou foi excluída'],
+    ['It can’t be empty. To hide the translation, type exactly the same text as the original', '空にはできません。翻訳を隠すには、原文とまったく同じ文を入力してください', 'No puede quedar vacía. Para ocultar la traducción, escribe exactamente el mismo texto que el original', 'Não pode ficar vazia. Para ocultar a tradução, digite exatamente o mesmo texto do original'],
+    ['Restore all', 'すべて元に戻す', 'Restaurar todo', 'Restaurar tudo'],
+    ['Delete song', '曲を削除', 'Eliminar canción', 'Excluir música'],
+    ['Reset all lines you edited', '編集した行をすべてリセット', 'Restablecer todas las líneas que editaste', 'Redefinir todas as linhas que você editou'],
+    ['Restores the lines you edited to their translation from before your edits. The song and other lines stay as they are', '編集した行を編集前の翻訳に戻します。曲とほかの行はそのままです', 'Devuelve las líneas que editaste a su traducción anterior. La canción y las demás líneas quedan igual', 'Devolve as linhas que você editou à tradução anterior. A música e as outras linhas ficam como estão'],
+    ['Undo all review fixes', '校正での修正をすべて取り消す', 'Deshacer todas las correcciones de la revisión', 'Desfazer todas as correções da revisão'],
+    ['Restores the lines fixed by review to their translation from before the review. The song and other lines stay as they are', '校正で直した行を校正前の翻訳に戻します。曲とほかの行はそのままです', 'Devuelve las líneas corregidas por la revisión a su traducción anterior. La canción y las demás líneas quedan igual', 'Devolve as linhas corrigidas pela revisão à tradução anterior. A música e as outras linhas ficam como estão'],
+    ['Reset ${} line you edited', '編集した$1行をリセットしました', 'Se restableció $1 línea que editaste', '$1 linha que você editou foi redefinida'],
+    ['Reset ${} lines you edited', '編集した$1行をリセットしました', 'Se restablecieron $1 líneas que editaste', '$1 linhas que você editou foram redefinidas'],
+    ['Nothing to restore', '戻すものがありません', 'No hay nada que restaurar', 'Nada para restaurar'],
+    ['Undo review', '校正を取り消す', 'Deshacer la revisión', 'Desfazer a revisão'],
+    ['Restores the translation from before the review', '校正前の翻訳に戻します', 'Restaura la traducción anterior a la revisión', 'Restaura a tradução anterior à revisão'],
+    ['Before your edit', '編集前', 'Antes de tu edición', 'Antes da sua edição'],
+    ['Before review', '校正前', 'Antes de la revisión', 'Antes da revisão'],
+    [' (add the API keys of your AI engines again)', ' (AI エンジンの API キーをもう一度入力してください)', ' (agrega de nuevo las claves de API de tus motores de IA)', ' (adicione de novo as chaves de API dos seus motores de IA)'],
+    ['Imported ${} song${}', '$1曲の翻訳を読み込みました$2', 'Se importó $1 canción$2', '$1 música importada$2'],
+    ['Imported ${} songs${}', '$1曲の翻訳を読み込みました$2', 'Se importaron $1 canciones$2', '$1 músicas importadas$2'],
+    ['Import failed: ', '読み込みに失敗しました: ', 'Falló la importación: ', 'Falha ao importar: '],
+    ['Export contents', '書き出した内容', 'Contenido exportado', 'Conteúdo exportado'],
+    ['Neither the save dialog nor the clipboard was available. Select all of the text below (Ctrl+A / Cmd+A), copy it, paste it into a text editor and save it as a .json file. Later, choose that file with “Import”.', '保存画面もクリップボードも使えませんでした。下のテキストをすべて選択 (Ctrl+A / Cmd+A) してコピーし、テキストエディターに貼り付けて .json ファイルとして保存してください。あとで「読み込む」からそのファイルを選べます。', 'No se pudo usar ni la ventana de guardado ni el portapapeles. Selecciona todo el texto de abajo (Ctrl+A / Cmd+A), cópialo, pégalo en un editor de texto y guárdalo como archivo .json. Después elige ese archivo con “Importar”.', 'Não foi possível usar a janela de salvar nem a área de transferência. Selecione todo o texto abaixo (Ctrl+A / Cmd+A), copie, cole em um editor de texto e salve como arquivo .json. Depois escolha esse arquivo em “Importar”.'],
+    ['Couldn’t read the file', 'ファイルを読めませんでした', 'No se pudo leer el archivo', 'Não foi possível ler o arquivo'],
+    ['Lyrics file saved', '歌詞ファイルを保存しました', 'Archivo de letras guardado', 'Arquivo de letras salvo'],
+    ['No saved translations yet', '保存した翻訳はまだありません', 'Aún no hay traducciones guardadas', 'Ainda não há traduções salvas'],
+    ['Copied to the clipboard. Paste it into a text editor and save it as a .json file', 'クリップボードにコピーしました。テキストエディターに貼り付けて .json ファイルとして保存してください', 'Copiado al portapapeles. Pégalo en un editor de texto y guárdalo como archivo .json', 'Copiado para a área de transferência. Cole em um editor de texto e salve como arquivo .json'],
+    ['Import', '読み込む', 'Importar', 'Importar'],
+    ['Saved lyrics', '保存した歌詞', 'Letras guardadas', 'Letras salvas'],
+    ['Delete all saved translations', '保存した翻訳をすべて削除', 'Eliminar todas las traducciones guardadas', 'Excluir todas as traduções salvas'],
+    ['Manage', '管理', 'Administrar', 'Gerenciar'],
+    ['Backup', 'バックアップ', 'Copia de seguridad', 'Backup'],
+    ['Translate this song again from scratch. Lines you edited stay as they are', 'この曲を最初から翻訳し直します。編集した行はそのままです', 'Traduce esta canción de nuevo desde cero. Las líneas que editaste quedan igual', 'Traduz esta música de novo do zero. As linhas que você editou ficam como estão'],
+    ['Retranslating; your ${} edited line stay as they are', '編集した$1行はそのままにして再翻訳します', 'Retraduciendo; $1 línea que editaste queda igual', 'Retraduzindo; $1 linha que você editou fica como está'],
+    ['Retranslating; your ${} edited lines stay as they are', '編集した$1行はそのままにして再翻訳します', 'Retraduciendo; $1 líneas que editaste quedan igual', 'Retraduzindo; $1 linhas que você editou ficam como estão'],
+    ['Only lines you edited are left, so there is nothing to retranslate', '残っているのは編集した行だけなので、再翻訳するものがありません', 'Solo quedan líneas que editaste, así que no hay nada que retraducir', 'Só restam linhas que você editou, então não há nada para retraduzir'],
+    ['Delete this song’s saved translation (it won’t be translated again right away)', 'この曲の保存済み翻訳を削除します (すぐに再翻訳はされません)', 'Elimina la traducción guardada de esta canción (no se volverá a traducir enseguida)', 'Exclui a tradução salva desta música (ela não será traduzida de novo na hora)'],
+    ['You can delete a song that is being translated once it finishes', '翻訳中の曲は、終わってから削除できます', 'Podrás eliminar la canción cuando termine de traducirse', 'Você poderá excluir a música quando a tradução terminar'],
+    ['Deleted this song’s saved translation', 'この曲の保存済み翻訳を削除しました', 'Se eliminó la traducción guardada de esta canción', 'A tradução salva desta música foi excluída'],
+    ['Your ${} edited line will be deleted too · press once more', '編集した$1行も削除されます · もう一度押してください', 'También se eliminará $1 línea que editaste · presiona otra vez', '$1 linha que você editou também será excluída · aperte de novo'],
+    ['Your ${} edited lines will be deleted too · press once more', '編集した$1行も削除されます · もう一度押してください', 'También se eliminarán $1 líneas que editaste · presiona otra vez', '$1 linhas que você editou também serão excluídas · aperte de novo'],
+    [' · ${} line edited by you', ' · 自分で編集した行 $1', ' · $1 línea editada por ti', ' · $1 linha editada por você'],
+    [' · ${} lines edited by you', ' · 自分で編集した行 $1', ' · $1 líneas editadas por ti', ' · $1 linhas editadas por você'],
+    ['Saved translation: ${} line${}${}', '保存した翻訳: $1行$2$3', 'Traducción guardada: $1 línea$2$3', 'Tradução salva: $1 linha$2$3'],
+    ['Saved translation: ${} lines${}${}', '保存した翻訳: $1行$2$3', 'Traducción guardada: $1 líneas$2$3', 'Tradução salva: $1 linhas$2$3'],
+    ['spicy-ko2 settings', 'spicy-ko2 の設定', 'Configuración de spicy-ko2', 'Configurações do spicy-ko2'],
+    ['Back', '戻る', 'Atrás', 'Voltar'],
+    ['Other', 'その他', 'Otros', 'Outros'],
+    ['None', 'なし', 'Ninguno', 'Nenhum'],
+    ['${} on', '$1個オン', 'Activas: $1', 'Ligadas: $1'],
+    ['Version ${}', 'バージョン $1', 'Versión $1', 'Versão $1'],
+    ['Not translated', '未翻訳', 'Sin traducir', 'Sem tradução'],
+    ['Turn on an engine', 'エンジンをオンにする', 'Activar un motor', 'Ligar um motor'],
+    ['Translation language', '翻訳の言語', 'Idioma de traducción', 'Idioma da tradução'],
+    ['Keep translating the next songs', '次の曲も続けて翻訳', 'Seguir traduciendo las próximas', 'Continuar traduzindo as próximas'],
+    ['Show saved translations right away', '保存した翻訳をすぐ表示', 'Mostrar enseguida las guardadas', 'Mostrar as salvas na hora'],
+    ['Translation language is on this screen, interface language under Other', '翻訳の言語はこの画面、表示言語は「その他」で変えられます', 'El idioma de traducción está en esta pantalla; el de la interfaz, en “Otros”', 'O idioma da tradução fica nesta tela; o da interface, em “Outros”'],
+    ['Save', '保存', 'Guardar', 'Salvar'],
+    ['Translating', '翻訳中', 'Traduciendo', 'Traduzindo'],
+    ['No model name', 'モデル名がありません', 'Falta el nombre del modelo', 'Falta o nome do modelo'],
+    ['No engine info', 'エンジンの情報がありません', 'Faltan los datos del motor', 'Faltam os dados do motor'],
+    ['Skipped: no API key. Add it under “Edit”.', 'API キーがないためスキップしています。「編集」で入力してください。', 'Omitido: falta la clave de API. Agrégala en “Editar”.', 'Pulado: falta a chave de API. Adicione em “Editar”.'],
+    ['Skipped: no model name. Add it under “Edit”.', 'モデル名がないためスキップしています。「編集」で入力してください。', 'Omitido: falta el nombre del modelo. Agrégalo en “Editar”.', 'Pulado: falta o nome do modelo. Adicione em “Editar”.'],
+    ['Skipped: no engine info. Add it under “Edit”.', 'エンジンの情報がないためスキップしています。「編集」で入力してください。', 'Omitido: faltan los datos del motor. Agrégalos en “Editar”.', 'Pulado: faltam os dados do motor. Adicione em “Editar”.'],
+    ['DeepL doesn’t support this.', 'DeepL では使えません。', 'DeepL no admite esto.', 'O DeepL não oferece isso.'],
+    ['Google Translate doesn’t support this.', 'Google 翻訳では使えません。', 'Google Traductor no admite esto.', 'O Google Tradutor não oferece isso.'],
+    ['No lyrics saved yet (only the newest 20 translations keep them)', '保存された歌詞がありません (最新20件の翻訳だけが歌詞を残します)', 'Aún no hay letras guardadas (solo las 20 traducciones más recientes las conservan)', 'Ainda não há letras salvas (só as 20 traduções mais recentes as mantêm)'],
+    ['Saved', '保存しました', 'Guardado', 'Salvo'],
+    ['Copied to the clipboard', 'クリップボードにコピーしました', 'Copiado al portapapeles', 'Copiado para a área de transferência'],
+    ['Couldn’t save', '保存できませんでした', 'No se pudo guardar', 'Não foi possível salvar'],
+    ['Retranslate as ${}', '$1で再翻訳', 'Retraducir en $1', 'Retraduzir em $1']
+  ];
   const LAT = /[A-Za-z≈]/;
   // Still English prose after conversion (names, model ids, numbers are not)
   const PLAIN_EN = /(^|\s)[a-z]{3,}(?=[\s.,!?)]|$)/;
-  const uiExact = new Map(), uiPats = [], uiPatsB = [], uiHead = [], uiTail = [];
-  const uiRows = UI_KO.slice();
-  // A row starting with " · " also applies to the piece after it when converting piece by piece
-  UI_KO.forEach(([k, v]) => { if (k.startsWith(' · ') && v.startsWith(' · ')) uiRows.push([k.slice(3), v.slice(3)]); });
-  uiRows.forEach(([k, v]) => {
-    if (k.includes('${}')) {
-      const parts = k.split('${}');
-      const re = new RegExp('^' + parts.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.*?)') + '$', 's');
-      // Rows with fixed leading text are tried on the whole text first, the rest after the " · " split.
-      // A row opening with a bare value ("${} keys") takes only a number, so it cannot swallow a longer sentence
-      (/^[^$ ]/.test(k) ? uiPats : uiPatsB).push({ re, ko: v, len: parts.join('').length, num: (k.startsWith('${}') && !k.includes(' · ')) || k.startsWith(' · ${}') });
-    } else {
-      uiExact.set(k, v);
-      if (/[ (]$/.test(k) && k.trim()) uiHead.push([k, v]); // Leading part only ("Error — " + content)
-      else if (/^ /.test(k)) uiTail.push([k, v]); // Trailing part only (name + " included")
-    }
-  });
-  uiPats.sort((a, b) => b.len - a.len);
-  uiPatsB.sort((a, b) => b.len - a.len);
+  // Lookup table of one display language, built on first use. out: texts we already converted, so an own Spanish or Portuguese text is never converted again as if it were English
+  function buildUi(list) {
+    const T = { exact: new Map(), pats: [], patsB: [], head: [], tail: [], out: new Set() };
+    const rows = list.slice();
+    // A row starting with " · " also applies to the piece after it when converting piece by piece
+    list.forEach(([k, v]) => { if (k.startsWith(' · ') && v.startsWith(' · ')) rows.push([k.slice(3), v.slice(3)]); });
+    rows.forEach(([k, v]) => {
+      if (k.includes('${}')) {
+        const parts = k.split('${}');
+        const re = new RegExp('^' + parts.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.*?)') + '$', 's');
+        // Rows with fixed leading text are tried on the whole text first, the rest after the " · " split.
+        // A row opening with a bare value ("${} keys") takes only a number, so it cannot swallow a longer sentence
+        (/^[^$ ]/.test(k) ? T.pats : T.patsB).push({ re, to: v, len: parts.join('').length, num: (k.startsWith('${}') && !k.includes(' · ')) || k.startsWith(' · ${}') });
+      } else {
+        T.exact.set(k, v);
+        if (/[ (]$/.test(k) && k.trim()) T.head.push([k, v]); // Leading part only ("Error — " + content)
+        else if (/^ /.test(k)) T.tail.push([k, v]); // Trailing part only (name + " included")
+      }
+    });
+    T.pats.sort((a, b) => b.len - a.len);
+    T.patsB.sort((a, b) => b.len - a.len);
+    return T;
+  }
+  const uiTabs = {};
+  const uiTab = () => { const l = S.ui; return uiTabs[l] || (uiTabs[l] = buildUi(l === 'ko' ? UI_KO : l === 'en' ? [] : UI_TR.map(r => [r[0], r[UI_TR_COLS.indexOf(l) + 1]]))); };
+  // Converts one whole text and remembers the result (Korean needs no memory: its texts are told apart by script)
+  function uiConv(s) {
+    const r = utx(s, 0);
+    if (r !== s && S.ui !== 'ko') { const o = uiTab().out; if (o.size > 4000) o.clear(); o.add(r); }
+    return r;
+  }
   // $1 = converted capture, $r1 = capture as is (user text)
   const fillKo = (ko, m, dep) => ko.replace(/\$(r?)(\d)/g, (_, r, d) => (r ? m[d] || '' : utx(m[d] || '', dep + 1)));
   function utx(s, dep) {
     if (!LAT.test(s) || dep > 6) return s;
-    const hit = uiExact.get(s);
+    const T = uiTab();
+    if (T.out.has(s)) return s;
+    const hit = T.exact.get(s);
     if (hit !== undefined) return hit;
-    for (const p of uiPats) {
+    for (const p of T.pats) {
       const m = p.re.exec(s);
-      if (m && (!p.num || /^[\d,.]+$/.test(m[1]))) return fillKo(p.ko, m, dep);
+      if (m && (!p.num || /^[\d,.]+$/.test(m[1]))) return fillKo(p.to, m, dep);
     }
     // Text joined with " · " is tried piece by piece; used if every piece changes, else matched whole
-    if (s.includes(' · ')) { const parts = s.split(' · '), segs = parts.map(x => utx(x, dep + 1)); if (segs.every((x, i) => x !== parts[i] || !LAT.test(x) || !PLAIN_EN.test(x))) return segs.join(' · '); }
-    for (const p of uiPatsB) {
+    if (s.includes(' · ')) { const parts = s.split(' · '), segs = parts.map(x => utx(x, dep + 1)); if (segs.every((x, i) => x !== parts[i] || T.out.has(x) || !LAT.test(x) || !PLAIN_EN.test(x))) return segs.join(' · '); }
+    for (const p of T.patsB) {
       const m = p.re.exec(s);
-      if (m && (!p.num || /^[\d,.]+$/.test(m[1]))) return fillKo(p.ko, m, dep);
+      if (m && (!p.num || /^[\d,.]+$/.test(m[1]))) return fillKo(p.to, m, dep);
     }
-    for (const [k, v] of uiHead) if (s.length > k.length && s.startsWith(k)) return v + utx(s.slice(k.length), dep + 1);
-    for (const [k, v] of uiTail) if (s.length > k.length && s.endsWith(k)) return utx(s.slice(0, s.length - k.length), dep + 1) + v;
+    for (const [k, v] of T.head) if (s.length > k.length && s.startsWith(k)) return v + utx(s.slice(k.length), dep + 1);
+    for (const [k, v] of T.tail) if (s.length > k.length && s.endsWith(k)) return utx(s.slice(0, s.length - k.length), dep + 1) + v;
     if (s.includes(' · ')) { const r = s.split(' · ').map(x => utx(x, dep + 1)).join(' · '); if (r !== s) return r; }
     const pm = /^(.*\S) \(([^()]*)\)$/.exec(s);
     if (pm) { const a = utx(pm[1], dep + 1), b = utx(pm[2], dep + 1); if (a !== pm[1] || b !== pm[2]) return a + ' (' + b + ')'; }
@@ -1150,9 +1418,10 @@ OUTPUT
   }
   // Converts notices, titles and labels to the display language (unchanged for Korean).
   // Korean wording that differs from another use of the same English text (the table holds one Korean per English)
-  const kx = (en, ko) => (S && S.ui === 'ko' ? ko : en);
+  // tr: the wording in the other languages where the English text can't be looked up (it opens with a name)
+  const kx = (en, ko, tr) => { if (!S || S.ui === 'en') return en; if (S.ui === 'ko') return ko; const r = tr && tr[S.ui]; if (r) { uiTab().out.add(r); return r; } return ut(en); };
   const ISSUE_KO = { 'engine info': '엔진 정보가', 'API key': 'API 키가', 'model name': '모델 이름이', consent: '동의가' };
-  const ut = s => (S && S.ui === 'ko' && typeof s === 'string' && LAT.test(s) ? utx(s, 0) : s);
+  const ut = s => (S && S.ui !== 'en' && typeof s === 'string' && LAT.test(s) ? uiConv(s) : s);
   // Settings window text is converted by an observer so redraws follow too
   const UI_ATTRS = ['title', 'aria-label', 'placeholder'];
   const uiRaw = n => { const el = n.nodeType === 1 ? n : n.parentElement; return !!(el && el.closest && el.closest('[data-sko-raw]')); };
@@ -1161,8 +1430,8 @@ OUTPUT
     const s = n.data;
     if (!LAT.test(s) || uiRaw(n) || uiDone.get(n) === s) return;
     const tc = n.parentElement && n.parentElement.closest('[data-tc]'); // Tells apart the same text in different places (tab "Save" / button "Save")
-    let r = tc ? uiExact.get(tc.getAttribute('data-tc') + ':' + s.trim()) : undefined;
-    if (r === undefined) r = utx(s, 0);
+    let r = tc ? uiTab().exact.get(tc.getAttribute('data-tc') + ':' + s.trim()) : undefined;
+    if (r === undefined) r = uiConv(s);
     if (r !== s) { n.data = r; uiDone.set(n, r); }
   }
   function uiAttrs(el) {
@@ -1170,7 +1439,7 @@ OUTPUT
     for (const a of UI_ATTRS) {
       const v = el.getAttribute(a);
       const done = uiDone.get(el) || {};
-      if (v && LAT.test(v) && done[a] !== v) { const r = utx(v, 0); if (r !== v) { el.setAttribute(a, r); done[a] = r; uiDone.set(el, done); } }
+      if (v && LAT.test(v) && done[a] !== v) { const r = uiConv(v); if (r !== v) { el.setAttribute(a, r); done[a] = r; uiDone.set(el, done); } }
     }
   }
   function uiTree(root) {
@@ -1184,7 +1453,7 @@ OUTPUT
   function uiWatch(root) {
     if (typeof MutationObserver !== 'function') return;
     new MutationObserver(recs => {
-      if (S.ui !== 'ko') return;
+      if (S.ui === 'en') return;
       for (const r of recs) {
         if (r.type === 'childList') r.addedNodes.forEach(uiTree);
         else if (r.type === 'characterData') uiText(r.target);
@@ -1206,30 +1475,22 @@ OUTPUT
       // AI engine definitions [{id, type, name, base, model}]; keys are stored separately. Gemini only at first
       custom: [{ id: 'gemini', type: 'gemini', name: '', base: '', model: '' }], // No model until the user picks one
       models: [], // Model list fetched from Gemini (shared by all Gemini engines)
-      ui: detectUi(), // Display language: ko / en. Follows the Spotify language at first
+      ui: detectUi(), // Display language (UI_LANGS). Follows the Spotify language at first
       uiSeen: '', // Spotify language when the language notice was dismissed; empty on a fresh install (the notice shows only then)
-      lang: detectUi() === 'en' ? 'en' : 'ko', // Translation language: ko / en. Follows the display language at first; records are stored per language
+      lang: detectUi(), // Translation language (LANG_INFO). Follows the display language at first; records are stored per language
       style: 'context', // Context on a fresh install
-      npv: true,
       sizeLv: 0, // Translation size level (0 default / 1 large / 2 larger)
-      gapOn: true, // Widen the gap between lyrics (off = Spicy's gap)
-      gapLv: 0, // Gap level when widened (0 default / 1 wide / 2 wider)
+      gapOn: false, // Widen the gap between lyrics (off = Spicy's gap, the default since 1.29.1)
+      gapLv: 0, // Gap level when widened (0 slightly wide / 1 wide / 2 wider)
+      gapV: 2, // Gap format: 2 = Spicy's gap is the default; missing means widening was the default, converted below
       blurLv: 0, // Blur of past / upcoming lines (0 default / 1 strong / 2 stronger), growing from the line next to the active one
       brightLv: 0, // Translation brightness of the line being sung (0 default / 1 bright / 2 brighter); other lines stay default
       brightV: 2, // Brightness format: 2 = three levels; missing means the old four-level value, converted below
-      progress: true, // Show translated / total lines (e.g. 12/40) next to "Translating"
-      btnMode: 0, // Translate button: 0 always / 1 on hover / 2 hidden
-      btnHover: false, // Mirrors btnMode === 1 (old format)
-      pip: true, // Show translation in PiP too (off hides translation and button there)
-      btnPip: true, // Mirrors pip (old format)
       review: false, // Review mode: after translating, reviews the whole song once and fixes awkward lines (formerly B)
-      retry: true, // Re-request lines missing from the AI response, once
       skipFill: false, // Skip ad-lib-only lines ("Yeah, yeah", "Ha, ha, ha", single words). Off (default) translates every line. The old fillTr is not read
       start: 'press', // When translation runs: 'press' = only the song the button was pressed on (default); 'always' = every next song too
       savedShow: 'auto', // Press-only mode: songs with a saved translation show it at once ('auto') or only when pressed ('press')
-      nameSearch: true, // Advanced: look up Korean spellings of names on Wikidata for the translation (only names are sent)
-      info: false, // Advanced: also send song info (album, year, genre, composers) as cultural/era background
-      promptTest: false // Test: translate with the reduced basic prompt (PROMPT_TEST). Ignores style and review, whole-song only, AI engines only; not in backups
+      nameSearch: true // Look up on Wikidata how the song's artists and producers are written in Korean (only those names are sent; words from the lyrics never are, since 1.33.0)
     };
   }
   // Address cleanup: https (http allowed for this computer); no account info, "?" or "#" so no secrets reach exports. null if invalid, '' if empty
@@ -1309,7 +1570,6 @@ OUTPUT
       if (typeof j.refine === 'boolean') review = j.refine;
       if (j.better === true && style !== 'context') { style = 'context'; migNote.push('You were using mode A, so the translation style was switched to “Context”'); }
     }
-    const btnMode = [0, 1, 2].includes(Number(j.btnMode)) && j.btnMode !== '' && j.btnMode !== null && typeof j.btnMode !== 'boolean' ? Number(j.btnMode) : j.btnHover === true ? 1 : 0;
     return {
       ver: 4,
       order,
@@ -1317,28 +1577,23 @@ OUTPUT
       custom,
       models,
       lang: langOk(j.lang) ? j.lang : d.lang,
-      ui: j.ui === 'en' || j.ui === 'ko' ? j.ui : detectUi(),
-      uiSeen: j.uiSeen === 'en' || j.uiSeen === 'ko' ? j.uiSeen : (fresh ? '' : detectUi()),
+      ui: uiOk(j.ui) ? j.ui : detectUi(),
+      uiSeen: uiOk(j.uiSeen) ? j.uiSeen : (fresh ? '' : detectUi()),
       style,
-      npv: true, // Sidebar and PiP always show translation (option removed)
       sizeLv: int(j.sizeLv, 0, 2, d.sizeLv),
-      gapOn: j.gapOn !== false,
+      // Before 1.29.1 the first widened level was the default, so a stored one is not a choice: it becomes Spicy's gap once. Wide / wider were chosen and stay
+      gapOn: Number(j.gapV) >= 2 ? j.gapOn === true : j.gapOn !== false && int(j.gapLv, 0, 2, 0) > 0,
+      gapV: 2,
       gapLv: int(j.gapLv, 0, 2, d.gapLv),
       blurLv: int(j.blurLv, 0, 2, d.blurLv),
       // Old four levels → three: default·bright → default, brighter → bright, brightest → brighter
       brightLv: Number(j.brightV) >= 2 ? int(j.brightLv, 0, 2, d.brightLv) : [0, 0, 1, 2][int(j.brightLv, 0, 3, 0)],
       brightV: 2,
-      progress: true, // Progress always shown since 2.15
-      btnMode, btnHover: btnMode === 1,
-      pip: true, btnPip: true,
       review,
-      retry: true, // Missing-line retry is always on (option removed)
       skipFill: j.skipFill === true,
       nameSearch: j.nameSearch !== false,
       start: j.start === 'always' ? 'always' : 'press',
       savedShow: j.savedShow === 'press' ? 'press' : 'auto',
-      info: j.info === true,
-      promptTest: j.promptTest === true,
       deepl: cleanDeepl(j.deepl),
       gone
     };
@@ -1353,9 +1608,10 @@ OUTPUT
   // Line-synced: old four levels shifted down one step. BRIGHT_CAP caps the glyph alpha: 0.6 for the first two levels, 0.9 for 'brighter'
   const BRIGHT_LV = [1, 1.15, 1.73];
   const BRIGHT_LV_LS = [1.3, 1.6, 2.4];
-  const BRIGHT_CAP = [0.6, 0.6, 0.9];
+  const BRIGHT_CAP = [0.6, 0.66, 0.98]; // 1.28.4: the default is now the romanization row's 0.5525, so the caps leave room for 1.15x and 1.73x of it
   // Alpha Spicy uses for unsung original glyphs (measured in Spotify); fallback when it can't be measured
   const UNSUNG_A = 0.3;
+  const ROMAN_A = 0.65 * 0.85; // The brightness of Spicy's romanization row on the line being sung (opacity 0.65 x --gradient-alpha 0.85): the translation's default (1.28.4)
   // Seen brightness is one value based on word-synced lyrics (line-synced and Static use the same).
   // Not-yet-sung line: exactly Spicy's unsung brightness; line being sung: TONE_ACT × that line's unsung brightness; past line: TONE_SUNG × sung brightness (darker than the original)
   const TONE_ACT = 1, TONE_SUNG = 0.71;
@@ -2071,11 +2327,9 @@ OUTPUT
   // AI requests and responses.
   // Collects "[number] translation" lines from an AI response (number → translation); tolerates "3." "3)" "3:", list markers, **bold** and code fences. A repeated number keeps the later one
   const ANS_HEAD = /^(?:\[\s*(\d{1,4})\s*\]|(\d{1,4})\s*[.:)])/;
-  // Drops the test style's <notes> block first; while streaming, an unclosed block is dropped to the end
-  const NOTES_BLOCK = /<notes>[\s\S]*?(?:<\/notes>|$)/gi;
   function parseAi(raw) {
     const map = new Map();
-    for (const row of String(raw || '').replace(NOTES_BLOCK, '').split('\n')) {
+    for (const row of String(raw || '').split('\n')) {
       let s = row.trim();
       if (!s || s.startsWith('```')) continue;
       s = s.replace(/^[-*•]\s+/, '').replace(/^\*\*(?=[[\d])/, '');
@@ -2095,9 +2349,9 @@ OUTPUT
     const names = (Array.isArray(it.artists) ? it.artists : []).map(a => a && a.name).filter(Boolean);
     return { title: it.name || '', artist: names.join(', '), names: creditNames(trackUri(), names) };
   }
-  // Credits, song info, name spelling
+  // Credits, name spelling
   const withTimeout = (p, ms) => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => setTimeout(() => r(null), ms))]);
-  const credits = new Map(); // Song address → { names: performers/producers, writers: composers }
+  const credits = new Map(); // Song address → { names: performers/producers }
   const creditJobs = new Map();
   const cleanNames = list => {
     const out = [], seen = new Set();
@@ -2110,11 +2364,11 @@ OUTPUT
   }
   async function fetchCredits(uri) {
     const id = trackIdOf(uri);
-    if (!id) return { names: [], writers: [] };
+    if (!id) return { names: [] };
     if (credits.has(uri)) return credits.get(uri);
     if (creditJobs.has(uri)) return creditJobs.get(uri);
     const job = (async () => {
-      const names = [], writers = [];
+      const names = [];
       try {
         const tok = Spicetify.Platform?.AuthorizationAPI?.getState?.()?.token?.accessToken;
         if (tok) {
@@ -2126,72 +2380,18 @@ OUTPUT
               const j = await r.json();
               (Array.isArray(j && j.roleCredits) ? j.roleCredits : []).forEach(rc => {
                 const role = String(rc && rc.roleTitle || '').trim();
-                const into = /^(performers?|producers?)$/i.test(role) ? names : /^writers?$/i.test(role) ? writers : null;
-                if (into) (Array.isArray(rc.artists) ? rc.artists : []).forEach(a => a && a.name && into.push(a.name));
+                if (/^(performers?|producers?)$/i.test(role)) (Array.isArray(rc.artists) ? rc.artists : []).forEach(a => a && a.name && names.push(a.name));
               });
             }
           } finally { if (timer) clearTimeout(timer); }
         }
-      } catch (e) { names.length = 0; writers.length = 0; }
-      credits.set(uri, { names: cleanNames(names), writers: cleanNames(writers) }); // Recorded even when the fetch fails, so the same song isn't hit again and again
+      } catch (e) { names.length = 0; }
+      credits.set(uri, { names: cleanNames(names) }); // Recorded even when the fetch fails, so the same song isn't hit again and again
       creditJobs.delete(uri);
       return credits.get(uri);
     })();
     creditJobs.set(uri, job);
     return job;
-  }
-  // Song info: album, release year and explicit flag from the track, genre from the artist (empty if not fetched)
-  const infos = new Map();
-  const infoJobs = new Map();
-  async function fetchTrackInfo(uri) {
-    const id = trackIdOf(uri);
-    if (!id) return null;
-    if (infos.has(uri)) return infos.get(uri);
-    if (infoJobs.has(uri)) return infoJobs.get(uri);
-    const job = (async () => {
-      const info = { album: '', albumType: '', year: '', explicit: false, genres: [] };
-      try {
-        const api = Spicetify.CosmosAsync;
-        if (api && typeof api.get === 'function') {
-          const t = await withTimeout(api.get('https://api.spotify.com/v1/tracks/' + id), 4000);
-          if (t && typeof t === 'object') {
-            info.album = String(t.album && t.album.name || '').slice(0, 120);
-            info.albumType = String(t.album && t.album.album_type || '').slice(0, 20);
-            info.year = String(t.album && t.album.release_date || '').slice(0, 4);
-            info.explicit = t.explicit === true;
-            const ids = (Array.isArray(t.artists) ? t.artists : []).map(a => a && a.id).filter(x => /^[0-9A-Za-z]{22}$/.test(String(x))).slice(0, 3);
-            if (ids.length) {
-              const a = await withTimeout(api.get('https://api.spotify.com/v1/artists?ids=' + ids.join(',')), 4000);
-              const gs = [];
-              ((a && Array.isArray(a.artists)) ? a.artists : []).forEach(x => (x && Array.isArray(x.genres) ? x.genres : []).forEach(g => gs.push(g)));
-              info.genres = cleanNames(gs).slice(0, 5);
-            }
-          }
-        }
-      } catch (e) { /* Translation continues even if the info could not be fetched */ }
-      infos.set(uri, info);
-      infoJobs.delete(uri);
-      return info;
-    })();
-    infoJobs.set(uri, job);
-    return job;
-  }
-  // Song info for the prompt (only with the culture/era option on); uses what is already fetched, never requests
-  function infoFor(uri) {
-    if (!S.info) return null;
-    const got = infos.get(uri) || {};
-    const it = (Spicetify.Player && Spicetify.Player.data && Spicetify.Player.data.item) || {};
-    const here = uri === trackUri();
-    const cr = credits.get(uri);
-    const out = {
-      album: String(got.album || (here && (it.album && it.album.name || it.metadata && it.metadata.album_title)) || ''),
-      albumType: String(got.albumType || ''),
-      year: String(got.year || ''),
-      genres: got.genres || [],
-      writers: cr ? cr.writers : [],
-      explicit: got.explicit === true
-    };
-    return out;
   }
   // Hangul spelling of names, in order: my chosen spelling → previously found → Wikidata search
   const NAMES_KEY = 'spicy_ko2_names';
@@ -2293,30 +2493,8 @@ OUTPUT
       nameSave();
     })), 5000);
   }
-  // Name-like words in lyrics: capitalised mid-line and never seen in lowercase (up to 8 per song)
+  // Common words that are never taken for a part of a name (withPartNames)
   const NOT_NAME = new Set('god lord jesus christmas mama mommy daddy baby babe girl boy man lady sir dear honey love monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december yeah mmm the and but now then when what why how who where never always tonight today yesterday tomorrow everybody everyone nobody somebody nothing something everything maybe please just still even only every someone anyone cause because like just wish said say tell take give make let see know think feel want need come keep hold stay look find help call turn run stand walk fall dance sing ooh ahh whoa hey'.split(' '));
-  function nameCandidates(texts) {
-    const lowerSeen = new Set(), count = new Map();
-    const lines = (texts || []).map(x => String(x || ''));
-    lines.forEach(l => { (l.match(/[a-z][a-z'’-]*/g) || []).forEach(w => lowerSeen.add(w)); });
-    lines.forEach(l => {
-      if (!/[a-z]/.test(l)) return; // All-caps lines are skipped
-      const re = /[A-Za-z$][A-Za-z$'’-]*/g;
-      let m, prevEnd = -9, cur = null;
-      const flush = () => { if (cur) { const k = cur.words.join(' '); count.set(k, (count.get(k) || 0) + (cur.mid ? 2 : 1)); cur = null; } };
-      while ((m = re.exec(l))) {
-        const w = m[0];
-        const capital = /^[A-Z$][a-z$'’-]+$/.test(w) || /^[A-Z]{3,}$/.test(w);
-        const lw = w.toLowerCase().replace(/['’-]/g, '');
-        const ok = capital && w.length >= 3 && !lowerSeen.has(w.toLowerCase()) && !NOT_NAME.has(lw) && !vocalWord(lw) && !vocalRepeat(lw) && (m.index > 0 || /^[A-Z]{3,}$/.test(w) || w.length >= 4 || /^\s*[,!]/.test(l.slice(m.index + w.length)));
-        if (ok && cur && m.index - prevEnd === 1) cur.words.push(w);
-        else { flush(); if (ok) cur = { words: [w], mid: m.index > 0 }; }
-        prevEnd = m.index + w.length;
-      }
-      flush();
-    });
-    return Array.from(count.entries()).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).slice(0, 8).map(x => x[0]);
-  }
   // [name, Hangul spelling, 'nick' if a nickname]; for a nickname the real name's Hangul goes in the spelling spot
   function glossaryFor(names) {
     const out = [], seen = new Set();
@@ -2350,23 +2528,15 @@ OUTPUT
     });
     return out;
   }
-  // Collects what goes at the head of the request: credits and song info together, then the name search (all with time limits; translation continues if a fetch fails)
+  // Collects what goes at the head of the request: credits, then the name search (all with time limits; translation continues if a fetch fails)
   async function prepMeta(uri, texts) {
-    const jobs = [fetchCredits(uri)];
-    if (S.info) jobs.push(fetchTrackInfo(uri));
-    await withTimeout(Promise.all(jobs.map(p => Promise.resolve(p).catch(() => null))), 5000);
+    await withTimeout(fetchCredits(uri), 5000);
     const m = songMeta();
-    const cand = [];
-    const add = n => { if (n && !cand.some(c => nameKey(c) === nameKey(n))) cand.push(n); };
-    m.names.forEach(add);
-    const search = S.nameSearch && KO(); // Names aren't looked up for non-Korean target languages
-    if (search) nameCandidates(texts).forEach(add);
-    if (search) await nameLookup(cand);
-    m.glossary = KO() ? withPartNames(glossaryFor(cand), texts) : [];
-    m.info = infoFor(uri);
+    if (S.nameSearch && KO()) await nameLookup(m.names); // Names aren't looked up for non-Korean target languages
+    m.glossary = KO() ? withPartNames(glossaryFor(m.names), texts) : [];
     return m;
   }
-  // Prompt head: title and artist, credit names, name spellings, song info (unknown ones left out)
+  // Prompt head: title and artist, credit names, name spellings (unknown ones left out)
   function songHead(meta) {
     const m = meta || songMeta();
     const rows = [];
@@ -2374,27 +2544,14 @@ OUTPUT
     if (m.artist) rows.push('Artist: ' + m.artist);
     const nm = cleanNames(m.names);
     if (!KO()) songHeadEn(m, rows);
-    else if (nm.length) rows.push('Credit names (artists and producers of this song): ' + nm.join(', ') + '\nWhen a word in the lyrics is one of these names used as a name (a shout-out, an ad-lib tag, a producer tag), write it in Korean letters as it sounds, the same way every time (Nova Ray → 노바 레이, DJ Marlo → 디제이 말로). When the lyrics use only part of a name (just a first name or a surname), write only that part (Ray → 레이, never 노바 레이). When the same word is used as an ordinary word (gray sky, the metro, future), translate it as usual.');
+    else if (nm.length) rows.push('Credit names (artists and producers of this song): ' + nm.join(', ') + '\nWhere the lyrics use one of these as a name, write it in Korean letters as it sounds, the same way every time; if they use only part of a name, write only that part. The same word used as an ordinary word is translated as usual.');
     const gl = KO() ? (m.glossary || []).filter(g => Array.isArray(g) && g[0] && g[1]) : [];
     const exact = gl.filter(g => g[2] !== 'nick'), nicks = gl.filter(g => g[2] === 'nick');
-    if (exact.length) rows.push('Korean spellings of names (looked up online): ' + exact.map(g => g[0] + ' → ' + g[1]).join(', ') + '\nWhen one of these names appears in a line, write it with exactly this spelling. When a line has only part of a longer name, write only that part, never the whole name.');
-    if (nicks.length) rows.push('Nicknames (looked up online): ' + nicks.map(g => g[0] + ' = nickname of ' + g[1]).join(', ') + '\nWrite a nickname the way the line says it, as it sounds in Korean letters (Kiko → 키코), and never replace it with the real name.');
-    const f = m.info;
-    if (f) {
-      const parts = [];
-      if (f.album) parts.push('Album: ' + f.album + (f.albumType ? ' (' + f.albumType + ')' : ''));
-      if (f.year) parts.push('Released: ' + f.year);
-      if (f.genres && f.genres.length) parts.push('Genre: ' + f.genres.join(', '));
-      if (f.writers && f.writers.length) parts.push('Writers: ' + f.writers.join(', '));
-      if (f.explicit && parts.length) parts.push('Explicit: yes');
-      if (parts.length) rows.push('Cultural and period background of this song:\n' + parts.join('\n') + '\nUse it to pick the slang, references, tone and level of speech that fit the culture and the time this song comes from. It is background only: never add facts from it that the lyrics do not say.');
-    }
+    if (exact.length) rows.push('Korean spellings of names (looked up online): ' + exact.map(g => g[0] + ' → ' + g[1]).join(', ') + '\nUse exactly these spellings. When a line has only part of a longer name, write only that part.');
+    if (nicks.length) rows.push('Nicknames (looked up online): ' + nicks.map(g => g[0] + ' = nickname of ' + g[1]).join(', ') + '\nWrite a nickname as it sounds in Korean letters and never replace it with the real name.');
     return rows.length ? rows.join('\n') : 'Title: (unknown)';
   }
   // Prompt pieces.
-  // Example block: [number] sources → [number] translations
-  const exPairsOf = (src, tr) => src.map((t, i) => [t, tr[i]]);
-  const exampleBlock = (pairs, start) => pairs.map(([a], i) => `[${i + start}] ${a}`).join('\n') + '\n→\n' + pairs.map(([, b], i) => `[${i + start}] ${b}`).join('\n');
   const ruleList = (rules, mark) => rules.map(r => mark + r).join('\n');
   const songBlock = lines => lines.map((t, i) => `${i + 1} | ${t}`).join('\n');
   // Style of the current settings (free if unknown)
@@ -2403,46 +2560,34 @@ OUTPUT
   const REVIEW_KEEP = {
     ko: {
       context: '',
-      test1: '',
-      test2: '',
-      context2: '',
       free: 'The translation is meant to be free (의역): do not pull lines back toward the original\'s wording or word order. ',
-      literal: 'The translation is meant to stay close to the original (직역): do not smooth lines into freer Korean or reorder them for flow. Stiffness that comes from following the original is fine; broken grammar and the 번역투 listed above are not. '
+      literal: 'The translation is meant to stay close to the original (직역): do not smooth lines into freer Korean or reorder them for flow. Stiffness that comes from following the original is fine; broken grammar is not. '
     },
-    en: {
+    other: L => ({
       context: '',
       free: 'The translation is meant to be free: do not pull lines back toward the original\'s wording or word order. ',
-      literal: 'The translation is meant to stay close to the original: do not smooth lines into freer English or reorder them for flow. Stiffness that comes from following the original is fine; broken grammar and the translationese listed above are not. '
-    }
+      literal: `The translation is meant to stay close to the original: do not smooth lines into freer ${L} or reorder them for flow. Stiffness that comes from following the original is fine; broken grammar is not. `
+    })
   };
 
-  // Free / literal: the song is split into chunks sent concurrently; line numbers restart at 0 per chunk.
-  // all: every known line of the song, sent for reference when the chunk is only part of it. Rules, examples and line-end rules match the whole-song request (buildPromptA)
-  function buildPrompt(lines, all, meta) {
-    if (GEN()) return buildPromptG(lines, all, meta);
-    if (EN()) return buildPromptEn(lines, all, meta);
-    const n = lines.length;
-    const style = S.style === 'literal' ? 'literal' : 'free';
-    const system = `You translate song lyrics into Korean (한국어) for people who read along while the music plays.
-${voiceKo(style)}
+  // Instructions for translating into Korean, the same for chunks and whole-song requests
+  const systemKo = style => `You translate song lyrics into Korean for listeners who read along while the song plays. ${voiceKo(style)}
 
-STYLE
-${STYLE_INSTR[style]}
+STYLE: ${STYLE_INSTR[style]}
 
-WRITING KOREAN
-- A sentence is often spread over several lines. Read the lines around it for meaning, but every answer line covers only its own input line.
+RULES
+- Read the whole song first: who speaks to whom, the mood, the story. A sentence may run over several lines; use the neighbouring lines to understand it. Translate repeated phrases and names the same way each time.
 ${ruleList(rulesKo(style), '- ')}
-- Avoid stiff written forms (번역투): ${TRANSLATIONESE_KO}.
-- ${MIX_RULE}
-- A line written entirely in another language becomes entirely Korean (names in Korean letters).
 
-EXAMPLE (written for this guide, not taken from any song)
-${exampleBlock(exPairsOf(EXAMPLE_SRC, EXAMPLE_KO[style]), 0)}
+OUTPUT
+One line for each numbered line you are asked for, written as "[n] translation" with the same number; never split or join lines. ${LINE_ONLY}`;
 
-ANSWER FORMAT
-- One answer line per input line, written as "[i] translation" with the same number and in the same order. The request says how many lines there are.
-${ruleList(ANSWER_RULES, '- ')}
-- Write the lines alone, with no notes, comments, Markdown, JSON or code fences around them. Each line holds only its final translation: never the old and the new version together (no arrows like ->), never the original, and never a note or explanation in any language, not even in parentheses. ${END_RULE_KO}`;
+  // Free / literal: the song is split into chunks sent concurrently; line numbers restart at 0 per chunk.
+  // all: every known line of the song, sent for reference when the chunk is only part of it. The instructions are the same as in the whole-song request (buildPromptA)
+  function buildPrompt(lines, all, meta) {
+    if (!KO()) return buildPromptG(lines, all, meta);
+    const n = lines.length;
+    const system = systemKo(S.style === 'literal' ? 'literal' : 'free');
     const ctx = n < all.filter(needsTranslate).length ? `\n<whole_song>\n${all.join('\n')}\n</whole_song>\n` : '';
     const user = `${songHead(meta)}
 ${ctx}
@@ -2451,99 +2596,19 @@ ${n} lines to translate are below. Answer with exactly ${n} lines in the form "[
 <lines>
 ${lines.map((l, i) => `[${i}] ${l}`).join('\n')}
 </lines>`;
-    return withTest({ system, user });
+    return { system, user };
   }
 
   // Whole-song request (context style, single-line re-translation): the song in order (repeats included) with numbers; lines to translate are requested by number, so the AI sees the context even when line order changes with playback or some lines are Korean.
   // style: this request only (re-translation); defaults to the current settings
   function buildPromptA(chunk, songLines, numOf, done, meta, style) {
-    if (GEN()) return buildPromptAG(chunk, songLines, numOf, done, meta, style);
-    if (EN()) return buildPromptAEn(chunk, songLines, numOf, done, meta, style);
+    if (!KO()) return buildPromptAG(chunk, songLines, numOf, done, meta, style);
     style = normStyle(style) || curStyle();
-    const cx = style === 'context';
     const n = chunk.length;
-    const exPairs = cx ? EXAMPLE_CONTEXT : isShort(style) ? [] : exPairsOf(EXAMPLE_SRC, EXAMPLE_KO[style]); // The test styles have no examples (zero-shot)
-    const system = style === 'context2' ? `You translate song lyrics into Korean subtitles for listeners reading along as the song plays.
-
-STYLE: ${STYLE_INSTR.context2}
-
-RULES
-${ruleList(CTX2_RULES_KO, '- ')}${mixedKo(chunk) ? `\n- ${MIX_RULE_V2}` : ''}${chunk.some(l => /[(（]/.test(l)) ? '\n- Words in parentheses are background vocals: translate them and keep the parentheses.' : ''}
-
-ANSWER
-One line per requested number, written as "[n] translation", in the requested order. Answer every requested number, even a line that looks like one you already translated. Never merge or split lines, never give alternatives, and write nothing else.` : style === 'test1' ? `You translate song lyrics into Korean for Korean listeners who read along while the song plays.
-${voiceKo(style)}
-
-STYLE: ${STYLE_INSTR.test1}
-
-HOW TO TRANSLATE
-- Read the whole song in <song> first: who is speaking to whom, the mood and the story. Translate repeated words and lines the same way every time.
-- A sentence often runs over several lines. Use the neighbouring lines to understand it, but keep each output line matched to its own line (inverted word order, 도치, is fine).
-${ruleList(DIET1_RULES_KO, '- ')}
-- Avoid stiff written forms (번역투): ${TRANSLATIONESE_KO}.
-- ${MIX_RULE}
-
-${DIET1_NOTES_KO}
-
-OUTPUT
-${ruleList(DIET1_OUT_KO, '- ')}` : style === 'test2' ? `You translate song lyrics into Korean for Korean listeners who read along while the song plays.
-${voiceKo(style)}
-
-STYLE: ${STYLE_INSTR.test2}
-
-HOW TO TRANSLATE
-- Use the whole song in <song> for context, and translate repeated lines the same way every time.
-- A sentence often runs over several lines: read it with its neighbours, but keep each output line to its own line (도치 is fine).
-${ruleList(DIET_RULES_KO, '- ')}
-- Avoid stiff written forms (번역투): ${TRANSLATIONESE_DIET}.${mixedKo(chunk) ? `\n- ${MIX_RULE}` : ''}
-
-${DIET_NOTES_KO}
-
-OUTPUT
-${ruleList(dietOutKo(chunk), '- ')}` : `You translate song lyrics into Korean for Korean listeners who read along while the song plays.
-${voiceKo(style)}
-
-STYLE: ${STYLE_INSTR[style]}
-
-HOW TO TRANSLATE
-- Read the whole song in <song> first: who is speaking to whom, the mood and the story. Translate repeated words and phrases the same way every time.
-- A sentence often runs over several lines. Use the neighbouring lines in <song> to understand it, but keep each output line matched to its own line. Inverted word order (도치), common in Korean lyrics, is fine for this.
-${ruleList(rulesKo(style), '- ')}
-- Avoid stiff written forms (번역투): ${TRANSLATIONESE_KO}.
-- ${MIX_RULE}
-
-EXAMPLE (written for this guide, not taken from any song)
-${exampleBlock(exPairs, 1)}
-
-OUTPUT
-- One line for each [n] in <translate>, written as "[n] translation" with the same number. Write the lines alone, with no notes, comments, Markdown or code fences around them. Each line holds only its final translation: never the old and the new version together (no arrows like ->), never the original, and never a note or explanation in any language, not even in parentheses.
-${ruleList(ANSWER_RULES, '- ')}
-- ${END_RULE_KO}`;
+    const system = systemKo(style);
     const doneTxt = done.length
       ? `\n<already_translated>\n${done.map(([num, ko]) => `[${num}] ${ko}`).join('\n')}\n</already_translated>\nThese lines of this song were translated earlier. Match their register and word choices, and do not output them again.\n`
       : '';
-    // Test 2: when several lines are asked they are named by number in <song> instead of being sent twice (saves input tokens). Unnamed lines are repeats, already Korean or done earlier; a single-line re-translation keeps the line text
-    const nums = [...new Set(chunk.map(k => numOf.get(k)))]; // Chunk order: the line being sung first
-    if (style === 'context2') {
-      const user = `${songHead(meta)}
-
-<song>
-${songBlock(songLines)}
-</song>
-${doneTxt}
-Translate these lines, in this order: ${numRanges(nums)}. The other lines are context only. Answer with exactly ${nums.length} ${nums.length === 1 ? 'line' : 'lines'}.`;
-      return withTest({ system, user });
-    }
-    if (style === 'test2' && nums.length >= 4) {
-      const user = `${songHead(meta)}
-
-<song>
-${songBlock(songLines)}
-</song>
-${doneTxt}
-Translate these ${nums.length} lines of <song> into Korean: ${numRanges(nums)}. Skip every line not in this list. First write the <notes> block, then answer with exactly ${nums.length} lines in the order listed, each written as "[n] translation" with the line's number in <song>, and nothing more.`;
-      return withTest({ system, user });
-    }
     const user = `${songHead(meta)}
 
 <song>
@@ -2554,40 +2619,35 @@ ${doneTxt}
 ${chunk.map(k => `[${numOf.get(k)}] ${k}`).join('\n')}
 </translate>
 
-Translate the ${n} numbered lines in <translate> into Korean, reading the whole song above for context. ${isTest(style) ? `First write the <notes> block, then answer with exactly ${n} lines, each written as "[n] translation", and nothing more.` : `Answer with exactly ${n} lines, each written as "[n] translation", and nothing more.`}`;
-    return withTest({ system, user });
+Translate the ${n} numbered lines in <translate> into Korean, reading the whole song above for context. Answer with exactly ${n} lines, each written as "[n] translation", and nothing more.`;
+    return { system, user };
   }
 
   // Review: shows the whole translated song with the source and receives only the lines to fix.
   // Same style instruction and rule list as translating, and keeps the chosen style
   function buildReviewPrompt(items, songLines, meta) {
-    if (GEN()) return buildReviewPromptG(items, songLines, meta);
-    if (EN()) return buildReviewPromptEn(items, songLines, meta);
+    if (!KO()) return buildReviewPromptG(items, songLines, meta);
     const style = curStyle();
     // Whether a few polite lines are mixed into a casual song: only when polite lines are at most 1/4 of casual ones and there are 4+ casual lines (all-polite or half-and-half songs are treated as deliberate)
     const nPolite = items.filter(([, , ko]) => politeKo(ko)).length;
     const nCasual = items.filter(([, , ko]) => HANGUL.test(ko) && !politeKo(ko)).length;
     const politeOdd = ko => nPolite > 0 && nCasual >= 4 && nPolite * 4 <= nCasual && politeKo(ko);
-    const system = `You are a Korean lyrics editor. You receive song lyrics with a Korean translation for Korean listeners who read along while the song plays. Fix only real problems.
+    const system = `You edit the Korean translation of song lyrics for listeners who read along while the song plays. Fix only real problems.
 
 STYLE OF THE TRANSLATION: ${STYLE_INSTR[style]}
 
 Change a line only if it clearly has one of these problems:
-- wrong, missing or added meaning compared with its original line
-- ${style === 'literal' ? 'broken or ungrammatical Korean' : 'stiff or unnatural Korean'}, or translationese (번역투) such as ${TRANSLATIONESE_KO}
-- anything that breaks these rules:
+- wrong, missing or added meaning
+- ${style === 'literal' ? 'broken or ungrammatical Korean' : 'stiff or unnatural Korean, or translationese (번역투)'}
+- register, pronouns or word choices that do not match the rest of the song; repeated phrases must be translated the same way
+- more than one translation in one line: keep the one that fits best
+- a ⚠ mark: "written only by sound" means translate those words by meaning; "polite ending" means use the song's casual ending unless the line really is spoken politely
+- it breaks one of these rules:
 ${ruleList(rulesKo(style), '  * ')}
-- register (반말/존댓말), pronouns or word choices that do not match the rest of the song; repeated words and phrases must be translated the same way. Lines marked ⚠ below end politely (~요, ~니다) in a song that is otherwise casual: use the song's casual ending unless the line really is spoken politely
-- more than one translation in one line (alternatives joined by / or 또는) when the original has no " / ": keep only the one that fits best
-- too long or wordy to read while the line is sung
-- a foreign word left untranslated (except abbreviations Koreans read letter by letter, such as DNA or VIP), or quotation marks that break the quote rule (paired on the line as in the original; none for a quote that runs over several lines)
-- English words only written in Hangul by their sound instead of being translated (헬로우, 왓츠업, 땡큐, 컴 온): translate what they mean (hello → 안녕, what's up → 뭐 해 / 잘 지내). Lines marked ⚠ below have this problem for sure. Real names, sound words and loanwords Koreans really use (오케이, 파티) may stay
-- a period or comma at the end of the line
-Do not change lines that are already fine and do not rewrite for taste; usually most lines stay as they are. ${REVIEW_KEEP.ko[style]}Keep each line matched to its own original line and never move words between lines. In lines that mix Korean and another language, keep every Korean word exactly as written.
+Do not rewrite for taste; usually most lines stay as they are. ${REVIEW_KEEP.ko[style]}Never move words between lines.
 
 OUTPUT
-- Only the changed lines, as "[n] corrected translation" with the same number. If nothing needs to change, output exactly: NONE
-- No explanations, notes or Markdown. Each line holds only its final translation: never the old and the new version together (no arrows like ->), never the original, and never a note or explanation in any language, not even in parentheses. ${END_RULE_KO}`;
+Only the changed lines, written as "[n] corrected translation" with the same number, or exactly NONE if nothing needs to change. ${LINE_ONLY}`;
     const user = `${songHead(meta)}
 
 <song>
@@ -2602,186 +2662,69 @@ Check the Korean (KO) of each numbered line in <review> against its original (SR
     return { system, user };
   }
 
-  // Prompt for translating into English (all languages → English); same structure as Korean
+  // Credit names for every language other than Korean: written exactly as listed
   function songHeadEn(m, rows) {
     const nm = cleanNames(m.names);
-    if (nm.length) rows.push('Credit names (artists and producers of this song): ' + nm.join(', ') + '\nWhen a word in the lyrics, in any script, is one of these names used as a name (a shout-out, an ad-lib tag, a producer tag), write it exactly as listed, the same way every time; when the lyrics use only part of a name (just a first name or a surname), write only that part. When the same word is used as an ordinary word, translate it as usual.');
+    if (nm.length) rows.push('Credit names (artists and producers of this song): ' + nm.join(', ') + '\nWhere the lyrics, in any script, use one of these as a name, write it exactly as listed; if they use only part of a name, write only that part. The same word used as an ordinary word is translated as usual.');
   }
-  function buildPromptEn(lines, all, meta) {
-    const n = lines.length;
-    const style = S.style === 'literal' ? 'literal' : 'free';
-    const system = `You translate song lyrics from any language into English for people who read along while the music plays.
-${voiceEn(style)}
-
-STYLE
-${STYLE_INSTR_EN[style]}
-
-WRITING ENGLISH
-- A sentence is often spread over several lines. Read the lines around it for meaning, but every answer line covers only its own input line.
-${ruleList(rulesEn(style), '- ')}
-- Avoid translationese such as ${translationeseEn(style)}.
-- ${MIX_RULE_EN}
-- A line written entirely in another language becomes entirely English (names in Latin letters, sound words as sounds).
-
-EXAMPLE (written for this guide, not taken from any song)
-${exampleBlock(exPairsOf(EXAMPLE_SRC_EN, EXAMPLE_TR_EN[style]), 0)}
-
-ANSWER FORMAT
-- One answer line per input line, written as "[i] translation" with the same number and in the same order. The request says how many lines there are.
-${ruleList(ANSWER_RULES_EN, '- ')}
-- Write the lines alone, with no notes, comments, Markdown, JSON or code fences around them. Each line holds only its final translation: never the old and the new version together (no arrows like ->), never the original, and never a note or explanation in any language, not even in parentheses. ${endRuleEn}`;
-    const ctx = n < all.filter(needsTranslate).length ? `\n<whole_song>\n${all.join('\n')}\n</whole_song>\n` : '';
-    const user = `${songHead(meta)}
-${ctx}
-${n} lines to translate are below. Answer with exactly ${n} lines in the form "[i] translation" and nothing more.
-
-<lines>
-${lines.map((l, i) => `[${i}] ${l}`).join('\n')}
-</lines>`;
-    return withTest({ system, user });
-  }
-  function buildPromptAEn(chunk, songLines, numOf, done, meta, style) {
-    style = baseStyle(normStyle(style) || curStyle());
-    const cx = style === 'context';
-    const n = chunk.length;
-    const exPairs = cx ? EXAMPLE_CONTEXT_EN : exPairsOf(EXAMPLE_SRC_EN, EXAMPLE_TR_EN[style]);
-    const system = `You translate song lyrics from any language into English for English-speaking listeners who read along while the song plays.
-${voiceEn(style)}
-
-STYLE: ${STYLE_INSTR_EN[style]}
-
-HOW TO TRANSLATE
-- Read the whole song in <song> first: who is speaking to whom, the mood and the story. Translate repeated words and phrases the same way every time.
-- A sentence often runs over several lines. Use the neighbouring lines in <song> to understand it, but keep each output line matched to its own line.
-- Lines in <song> that are already English are not in <translate>; use them as context and never output them.
-${ruleList(rulesEn(style), '- ')}
-- ${style === 'literal' ? 'Avoid translationese' : 'Avoid stiff, literal wording'}: ${translationeseEn(style)}.
-- ${MIX_RULE_EN}
-
-EXAMPLE (written for this guide, not taken from any song)
-${exampleBlock(exPairs, 1)}
-
-OUTPUT
-- One line for each [n] in <translate>, written as "[n] translation" with the same number. Write the lines alone, with no notes, comments, Markdown or code fences around them. Each line holds only its final translation: never the old and the new version together (no arrows like ->), never the original, and never a note or explanation in any language, not even in parentheses.
-${ruleList(ANSWER_RULES_EN, '- ')}
-- ${endRuleEn}`;
-    const doneTxt = done.length
-      ? `\n<already_translated>\n${done.map(([num, tr]) => `[${num}] ${tr}`).join('\n')}\n</already_translated>\nThese lines of this song were translated earlier. Match their voice and word choices, and do not output them again.\n`
-      : '';
-    const user = `${songHead(meta)}
-
-<song>
-${songBlock(songLines)}
-</song>
-${doneTxt}
-<translate>
-${chunk.map(k => `[${numOf.get(k)}] ${k}`).join('\n')}
-</translate>
-
-Translate the ${n} numbered lines in <translate> into English, reading the whole song above for context. Answer with exactly ${n} lines, each written as "[n] translation", and nothing more.`;
-    return withTest({ system, user });
-  }
-  function buildReviewPromptEn(items, songLines, meta) {
-    const style = baseStyle(curStyle());
-    const system = `You are an English lyrics editor. You receive song lyrics in their original language with an English translation for listeners who read along while the song plays. Fix only real problems.
-
-STYLE OF THE TRANSLATION: ${STYLE_INSTR_EN[style]}
-
-Change a line only if it clearly has one of these problems:
-- wrong, missing or added meaning compared with its original line
-- ${style === 'literal' ? 'broken or ungrammatical English' : 'stiff, literal or unnatural English'}, or translationese such as ${translationeseEn(style)}
-- anything that breaks these rules:
-${ruleList(rulesEn(style), '  * ')}
-- voice, pronouns or word choices that do not match the rest of the song; repeated words and phrases must be translated the same way
-- more than one translation in one line (alternatives joined by / or "or") when the original has no " / ": keep only the one that fits best
-- too long or wordy to read while the line is sung
-- words of the original language left untranslated (except names, sound words and address words like mami), a romanization used instead of a translation, or quotation marks that break the quote rule (paired on the line as in the original; none for a quote that runs over several lines)
-- a period, comma or ellipsis at the end of the line, a lowercase first letter, or ordinary words written in capitals
-Do not change lines that are already fine and do not rewrite for taste; usually most lines stay as they are. ${REVIEW_KEEP.en[style]}Keep each line matched to its own original line and never move words between lines. In lines that mix English with another language, do not reword the English words more than the grammar needs.
-
-OUTPUT
-- Only the changed lines, as "[n] corrected translation" with the same number. If nothing needs to change, output exactly: NONE
-- No explanations, notes or Markdown. Each line holds only its final translation: never the old and the new version together (no arrows like ->), never the original, and never a note or explanation in any language, not even in parentheses. ${endRuleEn}`;
-    const user = `${songHead(meta)}
-
-<song>
-${songBlock(songLines)}
-</song>
-
-<review>
-${items.map(([num, src, tr]) => `[${num}] SRC: ${src}\n     EN: ${tr}`).join('\n')}
-</review>
-
-Check the English (EN) of each numbered line in <review> against its original (SRC) and the whole song. Return only the corrected lines as "[n] corrected translation", or NONE.`;
-    return { system, user };
-  }
-
-  // Other translation languages (日本語·Español·Português (Brasil)).
-  // Three layers: language-independent core rules + the language's profile (tone, pronouns, script, sound words, punctuation) + the style instruction.
+  // Every translation language other than Korean (1.35.0: English too). Same principles as the Korean prompt, no word pairs and no example lines:
+  // shared rules + the few writing rules only that language needs (LANG_PROFILE).
   // A new language needs one LANG_INFO line and a few LANG_PROFILE lines; the prompt is in English
+  const voiceG = (L, style) => (style === 'literal'
+    ? `Write correct, readable ${L} that stays close to the original.`
+    : `Write natural spoken ${L}, never translationese: no word-for-word idioms and no phrasing copied from the original's grammar.`);
+  const STYLE_INSTR_G = (L, k) => ({
+    context: STYLE_INSTR.context,
+    free: `It should sound as if written for a song in ${L}. Keep each line's meaning, mood, images and formality. Replace idioms and slang with ${L} expressions of the same meaning and strength, and keep metaphors as images instead of explaining them.`,
+    literal: `Follow the original's words, order, images and even its ambiguity. Change only what ${L} grammar needs. Give slang and idioms a ${L} counterpart of the same strength. Where natural ${L} and the original pull apart, follow the original.`
+  })[k] || '';
   const CORE_RULES = L => [
-    `Every line you are asked for gets a ${L} line back: lines that are partly in ${L}, lines in any other language, lines that are only ad-libs, and lines that repeat earlier lines too. Never give the original text or a romanization in place of a translation.`,
-    'Read the whole song first: who is speaking to whom, the mood and the story. Translate the same words and the same lines the same way every time, and keep one voice and one level of speech for the whole song.',
-    'Keep each line\'s meaning on its own line: never merge or split lines, never move words to a neighbouring line, and do not add or drop meaning. A line that stops mid-sentence becomes a natural piece of that sentence that the next line can continue.',
-    `In a line that mixes ${L} with another language, keep the ${L} words exactly as written and turn only the other words into ${L} that fits around them.`,
-    `Translate what words mean. Do not just write a foreign word in ${L} spelling by its sound, unless ${L} speakers really use that word.`,
-    `Slang, idioms and wordplay become natural ${L} expressions of the same strength, worked out from the context of the song. Profanity keeps the same force: a strong curse stays strong, a mild one stays mild.`,
-    `Natural spoken ${L}, short enough to read while the line is sung.`,
-    'Give exactly one translation per line, never alternatives such as "A / B" or "A or B". Only when the original line itself contains " / " (parts sung at the same time), keep the " / " and translate each side.',
-    '♪ and section labels such as [Chorus] stay as they are. Words in parentheses are background vocals: translate them and keep the parentheses in the same place; never add parentheses the original does not have.',
-    'When the original opens and closes a quote on the same line, so does the translation; when a quote runs over several lines, leave the quotation marks out. Never add quotes the original does not have.'
+    "Never add, drop or invent meaning, and keep every line's content on its own line. Keep lines short enough to read while sung: cut filler, never meaning.",
+    `Register: follow the original's tone and who is being addressed; where it gives no sign, use casual spoken ${L}. Keep one register for the whole song.`,
+    'A line cut off mid-sentence becomes a natural piece of that sentence that the next line can continue.',
+    `Every line must be real ${L}: no original text left in, no romanization, and no foreign words merely spelled by sound. Translate greetings, terms of address and exclamations that mean something by their meaning.`,
+    `Write by sound only names, loanwords ${L} speakers really use, and sound words (keep their length and number of repeats). A name whose words matter to the line is translated instead.`,
+    `Curses aimed at someone keep their force; a swear used only for emphasis becomes a natural ${L} intensifier. Words masked with asterisks stay masked.`,
+    `In a line that already contains ${L}, keep those words unchanged and translate only the other words so that the line reads as one.`,
+    'Words in parentheses are background vocals: translate them and keep the parentheses. Keep ♪, section labels and a " / " of the original as they are.',
+    'Keep quotation marks only when they open and close on the same line of the original. No period or comma at the end of a line; keep question and exclamation marks.'
   ];
   const LANG_PROFILE = {
+    en: [
+      'Where the original leaves out who acts, work it out from the song and write it in.',
+      'Latin letters only; names in the spelling English-language media use. Capitalize the first letter of every line; ordinary words shouted in capitals go in ordinary case.'
+    ],
     ja: [
-      'Level of speech: casual plain Japanese (plain endings such as だ, よ, ね; no です/ます) unless the original is clearly polite or sung to an audience or an elder.',
-      'Pronouns: leave out subjects and objects where Japanese naturally would. When one is needed, choose a first person that fits the singer and the song (僕 or 俺 for a male voice, 私 or あたし for a female voice) and 君 or あなた for "you", and keep the same choice through the whole song.',
-      'Names: foreign names in katakana as they sound (Nova Ray → ノヴァ・レイ); Japanese, Chinese and Korean names in their usual Japanese writing. Artist and brand names that Japanese media write in Latin letters may stay in Latin letters (BTS).',
-      'Sound words and ad-libs are written in katakana as they sound, with the same length and number of repeats (yeah → イェー, oh → オー, ooh → ウー, la la la → ラララ). A real word shouted as an ad-lib is translated.',
-      'Punctuation: no 。 or 、 at the end of a line; keep ？ and ！ where the meaning needs them; quotes are 「」. A space may separate phrases where a lyric would pause.',
-      'Numbers: amounts, times and dates in Arabic digits with Japanese units (3時, 100ドル).'
+      'Leave out subjects and objects where Japanese would. Choose one word for "I" and one for "you" that fit the singer, and keep them for the whole song.',
+      'Foreign names and sound words in katakana; Japanese, Chinese and Korean names in their usual Japanese writing. Names Japanese media write in Latin letters may stay so.',
+      'Punctuation: no 。 or 、 at the end of a line; quotes are 「」. Amounts, times and dates in Arabic digits with Japanese units.'
     ],
     es: [
-      'Variety: neutral Latin American Spanish that reads naturally in every Spanish-speaking country; tú for "you" and ustedes for more than one person. Avoid vosotros and slang that only one country uses, unless the original calls for it.',
-      'Level of speech: casual spoken Spanish by default; usted only when the original is clearly formal.',
-      'Names keep their usual spelling; a name in another script is written in Latin letters the way Spanish-language media write it.',
-      'Sound words and ad-libs with no meaning stay as sounds in Latin letters (oh, yeah, la-la-la). A real word shouted as an ad-lib is translated.',
-      'Punctuation: questions and exclamations open with ¿ and ¡. No period or comma at the end of a line. Capitalize the first letter of each line.'
+      'Neutral Latin American Spanish that reads naturally in every country: ustedes, never vosotros, and no slang only one country uses.',
+      'Names from other scripts in the spelling Spanish-language media use. Questions and exclamations open with ¿ and ¡. Capitalize the first letter of every line.'
     ],
     'pt-BR': [
-      'Variety: Brazilian Portuguese, never European Portuguese: você for "you" and vocês for more than one person; spoken forms such as tá, pra and a gente where a Brazilian song would use them.',
-      'Level of speech: casual spoken Portuguese by default; formal only when the original is clearly formal.',
-      'Names keep their usual spelling; a name in another script is written in Latin letters the way Brazilian media write it.',
-      'Sound words and ad-libs with no meaning stay as sounds in Latin letters (oh, yeah, la-la-la). A real word shouted as an ad-lib is translated.',
-      'Punctuation: no period or comma at the end of a line. Capitalize the first letter of each line. Keep ? and ! where the meaning needs them.'
+      'Brazilian Portuguese as it is spoken, never European Portuguese.',
+      'Names from other scripts in the spelling Brazilian media use. Capitalize the first letter of every line.'
     ]
   };
-  const STYLE_INSTR_G = (L, k) => ({
-    context: `Faithful, plain spoken ${L} in the manner of professionally produced official lyric translations. Work out from the whole song what each line actually points to (who is speaking, who "you" is, a slang term, a nickname, a joke, a text message) and write that meaning so it lands on first read, adding the small words ${L} needs. Reword where a word-for-word version would not make sense, but never add meaning the original does not have.`,
-    free: `Aim for ${L} that sounds as if it had been written for a song in ${L}. Keep what each line says, its mood, its images and how formal it is, without adding or dropping meaning. Where an idiom would sound strange word for word, use a ${L} expression that means the same thing.`,
-    literal: `Follow the original closely: its words, their order, its images and metaphors, even its ambiguity. Change only what ${L} grammar needs for the line to read correctly. Where natural-sounding ${L} and the original pull apart, follow the original.`
-  })[k] || '';
-  const OUT_G = '- Write the lines alone, with no notes, comments, Markdown, JSON or code fences around them. Each line holds only its final translation: never the old and the new version together (no arrows like ->), never the original, and never a note or explanation in any language, not even in parentheses.';
-  function systemG(style, alreadyNote) {
+  const rulesG = L => CORE_RULES(L).concat(LANG_PROFILE[S.lang] || []);
+  function systemG(style) {
     const L = LI().name;
-    return `You translate song lyrics from any language into ${L} for people who read along while the song plays.
+    return `You translate song lyrics from any language into ${L} for listeners who read along while the song plays. ${voiceG(L, style)}
 
-STYLE
-${STYLE_INSTR_G(L, style)}
+STYLE: ${STYLE_INSTR_G(L, style)}
 
 RULES
-${ruleList(CORE_RULES(L), '- ')}
-${alreadyNote ? `- Lines in <song> that are already ${L} are not in <translate>; use them as context and never output them.\n` : ''}
-WRITING ${L.toUpperCase()}
-${ruleList(LANG_PROFILE[S.lang] || [], '- ')}`;
+- Read the whole song first: who speaks to whom, the mood, the story. A sentence may run over several lines; use the neighbouring lines to understand it. Translate repeated phrases and names the same way each time.
+${ruleList(rulesG(L), '- ')}
+
+OUTPUT
+One line for each numbered line you are asked for, written as "[n] translation" with the same number; never split or join lines. ${LINE_ONLY}`;
   }
   function buildPromptG(lines, all, meta) {
     const n = lines.length;
-    const style = S.style === 'literal' ? 'literal' : 'free';
-    const system = `${systemG(style, false)}
-
-ANSWER FORMAT
-- One answer line per input line, written as "[i] translation" with the same number and in the same order. The request says how many lines there are.
-${OUT_G}`;
+    const system = systemG(S.style === 'literal' ? 'literal' : 'free');
     const ctx = n < all.filter(needsTranslate).length ? `\n<whole_song>\n${all.join('\n')}\n</whole_song>\n` : '';
     const user = `${songHead(meta)}
 ${ctx}
@@ -2790,17 +2733,13 @@ ${n} lines to translate are below. Answer with exactly ${n} lines in the form "[
 <lines>
 ${lines.map((l, i) => `[${i}] ${l}`).join('\n')}
 </lines>`;
-    return withTest({ system, user });
+    return { system, user };
   }
   function buildPromptAG(chunk, songLines, numOf, done, meta, style) {
-    style = baseStyle(normStyle(style) || curStyle());
+    style = normStyle(style) || curStyle();
     const L = LI().name;
     const n = chunk.length;
-    const system = `${systemG(style, true)}
-
-OUTPUT
-- One line for each [n] in <translate>, written as "[n] translation" with the same number.
-${OUT_G}`;
+    const system = systemG(style);
     const doneTxt = done.length
       ? `\n<already_translated>\n${done.map(([num, tr]) => `[${num}] ${tr}`).join('\n')}\n</already_translated>\nThese lines of this song were translated earlier. Match their voice and word choices, and do not output them again.\n`
       : '';
@@ -2815,27 +2754,26 @@ ${chunk.map(k => `[${numOf.get(k)}] ${k}`).join('\n')}
 </translate>
 
 Translate the ${n} numbered lines in <translate> into ${L}, reading the whole song above for context. Answer with exactly ${n} lines, each written as "[n] translation", and nothing more.`;
-    return withTest({ system, user });
+    return { system, user };
   }
   function buildReviewPromptG(items, songLines, meta) {
-    const style = baseStyle(curStyle());
+    const style = curStyle();
     const L = LI().name;
-    const system = `You are a ${L} lyrics editor. You receive song lyrics in their original language with a ${L} translation for listeners who read along while the song plays. Fix only real problems.
+    const system = `You edit the ${L} translation of song lyrics for listeners who read along while the song plays. Fix only real problems.
 
 STYLE OF THE TRANSLATION: ${STYLE_INSTR_G(L, style)}
 
 Change a line only if it clearly has one of these problems:
-- wrong, missing or added meaning compared with its original line
-- ${style === 'literal' ? `broken or ungrammatical ${L}` : `stiff, literal or unnatural ${L}`}
-- anything that breaks these rules:
-${ruleList(CORE_RULES(L).concat(LANG_PROFILE[S.lang] || []), '  * ')}
-- words of the original language left untranslated (except names and sound words), or a romanization used instead of a translation
-- too long or wordy to read while the line is sung
-Do not change lines that are already fine and do not rewrite for taste; usually most lines stay as they are. Keep each line matched to its own original line and never move words between lines. In lines that mix ${L} with another language, keep the ${L} words as written.
+- wrong, missing or added meaning
+- ${style === 'literal' ? `broken or ungrammatical ${L}` : `stiff or unnatural ${L}, or translationese`}
+- register, pronouns or word choices that do not match the rest of the song; repeated phrases must be translated the same way
+- more than one translation in one line: keep the one that fits best
+- it breaks one of these rules:
+${ruleList(rulesG(L), '  * ')}
+Do not rewrite for taste; usually most lines stay as they are. ${REVIEW_KEEP.other(L)[style]}Never move words between lines.
 
 OUTPUT
-- Only the changed lines, as "[n] corrected translation" with the same number. If nothing needs to change, output exactly: NONE
-- No explanations, notes or Markdown. Each line holds only its final translation: never the old and the new version together (no arrows like ->), never the original, and never a note or explanation in any language, not even in parentheses.`;
+Only the changed lines, written as "[n] corrected translation" with the same number, or exactly NONE if nothing needs to change. ${LINE_ONLY}`;
     const user = `${songHead(meta)}
 
 <song>
@@ -3084,11 +3022,11 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       const uid = id === 'test' ? (opt && opt.useId) || '' : id; // The connection test counts toward the edited engine's usage (not for a new engine)
       return run.then(text => {
         if (uid) noteUse(uid, { req: meter.req, fail: Math.max(0, meter.req - 1), tin: meter.real ? meter.tin : estTok(system) + estTok(user), tout: meter.real ? meter.tout : estTok(text), est: meter.real ? 0 : 1, key, st: 'ok', rl: meter.rl });
-        logReq(opt && opt.log, d, id, { ms: Date.now() - t0, att: meter.req, tin: meter.real ? meter.tin : estTok(system) + estTok(user), tout: meter.real ? meter.tout : estTok(text), est: !meter.real, ok: true, text });
+        logReq(opt && opt.log, d, id, { ms: Date.now() - t0, att: meter.req, tin: meter.real ? meter.tin : estTok(system) + estTok(user), tout: meter.real ? meter.tout : estTok(text), est: !meter.real, ok: true });
         return text;
       }, e => {
         if (got && e) e.partial = true;
-        logReq(opt && opt.log, d, id, { ms: Date.now() - t0, att: meter.req, tin: meter.real ? meter.tin : 0, tout: meter.real ? meter.tout : 0, est: !meter.real, ok: false, err: redactKeys((e && e.message) || e).slice(0, 300), text: '' });
+        logReq(opt && opt.log, d, id, { ms: Date.now() - t0, att: meter.req, tin: meter.real ? meter.tin : 0, tout: meter.real ? meter.tout : 0, est: !meter.real, ok: false, err: redactKeys((e && e.message) || e).slice(0, 300) });
         if (uid) noteUse(uid, { req: meter.req, fail: meter.req, tin: meter.real ? meter.tin : 0, tout: meter.real ? meter.tout : 0, key, rl: meter.rl, st: e && e.nextKey ? (e.short === 'Limit exceeded' || /\b429\b/.test(e.message || '') ? 'limit' : 'bad') : '' });
         throw e;
       });
@@ -3200,8 +3138,8 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       } catch (e) { err = e; if (e.fatal) stop = true; }
     };
     await pool(planChunks(todo, lim.first, lim.size), lim.pool, runChunk);
-    // Missing-line retry (setting): re-requests only the lines missing from the response, at most RETRY_ROUNDS times; not resent if nothing arrived because of an error (key error etc.)
-    for (let rr = 0; rr < RETRY_ROUNDS && S.retry && !stop && (answered.size || !err); rr++) {
+    // Missing-line retry: re-requests only the lines missing from the response, at most RETRY_ROUNDS times; not resent if nothing arrived because of an error (key error etc.)
+    for (let rr = 0; rr < RETRY_ROUNDS && !stop && (answered.size || !err); rr++) {
       const missing = todo.filter(k => !answered.has(k));
       if (!missing.length) break;
       again = true; round = rr + 1;
@@ -3276,7 +3214,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     };
     // A long song is split and sent in order; later requests carry the earlier translations for reference (not translated in parallel)
     for (let i = 0; i < todo.length && !stop; i += lim.a) await runChunk(todo.slice(i, i + lim.a));
-    for (let rr = 0; rr < RETRY_ROUNDS && S.retry && !stop && (answered.size || !err); rr++) {
+    for (let rr = 0; rr < RETRY_ROUNDS && !stop && (answered.size || !err); rr++) {
       const missing = todo.filter(k => !answered.has(k));
       if (!missing.length) break;
       again = true; round = rr + 1;
@@ -3460,7 +3398,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   // Turning review mode on applies to the song being heard (if translating, reviews after it finishes)
   async function reviewNow() {
     const uri = trackUri();
-    if (!uri || !enabled || runs.has(uri) || S.promptTest) return; // No review while the test prompt is used
+    if (!uri || !enabled || runs.has(uri)) return;
     const id = refineEngine();
     if (!id) return setStatus('No AI engine available for review', true);
     const rec = await dbGet(uri);
@@ -3472,7 +3410,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   // Loading a saved song with review mode on fixes only the lines left in English (once per song)
   const leftSeen = new Set();
   function autoFixLeft(uri, rec) {
-    if (!S.review || S.promptTest || leftSeen.has(uri) || runs.has(uri) || reviewing.has(uri) || !leftoverPairs(rec).length) return;
+    if (!S.review || leftSeen.has(uri) || runs.has(uri) || reviewing.has(uri) || !leftoverPairs(rec).length) return;
     const id = refineEngine();
     if (!id) return;
     leftSeen.add(uri);
@@ -3507,7 +3445,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     done.sort((a, b) => a[0] - b[0]);
     try { await fetchCredits(uri); } catch (e) { /* Ignore */ }
     const nm = creditNames(uri, (rec && rec.artist) ? String(rec.artist).split(/,\s*/) : []);
-    const meta = { title: (rec && rec.title) || '', artist: (rec && rec.artist) || '', names: nm, glossary: KO() ? withPartNames(glossaryFor(nm), pairs.map(p => p[0])) : [], info: infoFor(uri) };
+    const meta = { title: (rec && rec.title) || '', artist: (rec && rec.artist) || '', names: nm, glossary: KO() ? withPartNames(glossaryFor(nm), pairs.map(p => p[0])) : [] };
     const { system, user } = buildPromptA([src], lines, numOf, done.slice(0, 300), meta, style);
     const text = await callFor(engId)(system, user, null, { temperature: tempOf(engId), log: { uri, kind: 'line', n: 1 } });
     const v = parseAi(text).get(numOf.get(src));
@@ -3643,8 +3581,8 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       });
     };
     await send(items);
-    // Missing-line retry (setting): resends once only the chunks that failed without an answer (only when some were received; none means a connection problem)
-    if (S.retry && res.size) {
+    // Missing-line retry: resends once only the chunks that failed without an answer (only when some were received; none means a connection problem)
+    if (res.size) {
       const pend = items.filter(it => !res.has(idx.get(it)));
       if (pend.length) { err = null; setStatus(`Retranslating ${pend.length} missing ${pl(pend.length, 'chunk', 'chunks')}…`, false); await send(pend); }
     }
@@ -3739,7 +3677,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       });
     };
     await send(items);
-    if (S.retry && res.size && !stop) {
+    if (res.size && !stop) {
       const pend = items.filter(it => !res.has(idx.get(it)));
       if (pend.length) { err = null; setStatus(`Retranslating ${pend.length} missing ${pl(pend.length, 'chunk', 'chunks')}…`, false); await send(pend); }
     }
@@ -3971,10 +3909,13 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   }
 
   // engine id → AI call (system, user, onText, opt) => Promise<text>.
-  // Translation log (its own window): one entry per run with version, style, model, tokens, requests, failures and the AI's raw responses. Kept in this browser (last 50), never in backups, no API keys (errors go through redactKeys)
-  const RUNLOG_KEY = 'spicy_ko2_runlog', RUNLOG_MAX = 50, RAW_PER_REQ = 6000;
+  // Translation log (its own window): one entry per run with version, style, model, tokens, requests and failures. Kept in this browser (last 50), never in backups, no API keys (errors go through redactKeys)
+  const RUNLOG_KEY = 'spicy_ko2_runlog', RUNLOG_MAX = 50;
   let runLog = []; // newest first
   try { const j = JSON.parse(localStorage.getItem(RUNLOG_KEY) || '[]'); if (Array.isArray(j)) runLog = j.filter(e => e && e.id && Array.isArray(e.reqs)).slice(0, RUNLOG_MAX); } catch (e) {}
+  // Until 1.35 each request also kept the AI's whole answer: taken out of the stored log
+  const oldRaw = runLog.flatMap(e => e.reqs).filter(q => q && 'raw' in q);
+  oldRaw.forEach(q => { delete q.raw; });
   let runLogT = 0, logSeq = 0;
   function saveRunLog() {
     clearTimeout(runLogT);
@@ -3984,6 +3925,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       catch (e) { try { runLog.length = Math.min(runLog.length, 10); localStorage.setItem(RUNLOG_KEY, JSON.stringify(runLog)); } catch (e2) {} } // Storage full: older entries go first
     }, 400);
   }
+  if (oldRaw.length) saveRunLog();
   const liveRun = new Map(); // song address → entry of the run in progress
   function newLogEntry(uri, kind) {
     const it = uri === trackUri() ? Spicetify.Player?.data?.item : null;
@@ -4000,7 +3942,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       e = runLog.find(x => x.uri === info.uri && x.kind === 'translate' && Date.now() - x.time < 20 * 60000);
       if (!e) e = newLogEntry(info.uri, info.kind);
     }
-    e.reqs.push({ kind: info.kind, round: info.round || 0, n: info.n || 0, model: d.model || '', engine: id, ms: r.ms, att: r.att, tin: r.tin, tout: r.tout, est: r.est ? 1 : 0, ok: r.ok ? 1 : 0, err: r.err || '', raw: String(r.text || '').slice(0, RAW_PER_REQ), t: Date.now() });
+    e.reqs.push({ kind: info.kind, round: info.round || 0, n: info.n || 0, model: d.model || '', engine: id, ms: r.ms, att: r.att, tin: r.tin, tout: r.tout, est: r.est ? 1 : 0, ok: r.ok ? 1 : 0, err: r.err || '', t: Date.now() });
     if (e.reqs.length > 40) e.reqs.shift();
     saveRunLog();
   }
@@ -4015,8 +3957,8 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     if (id === 'google') return engGoogle;
     if (id === 'deepl') return engDeepL;
     if (!customDef(id)) return async () => { throw mkErr('This engine no longer exists', { fatal: true, short: 'No engine' }); };
-    // The context style decides meaning from context, so it sends the whole song (the test prompt also translates consistently from the whole song, so same method)
-    return (...a) => (isContext() || S.promptTest ? engAiBetter : engAiPlain)(id, ...a);
+    // The context style decides meaning from context, so it sends the whole song
+    return (...a) => (isContext() ? engAiBetter : engAiPlain)(id, ...a);
   }
 
   // State
@@ -4092,10 +4034,12 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   }
   const isStale = el => { const c = el.closest && el.closest(SCROLL_SEL); return !!(c && staleC.has(c)); };
 
-  // Translate button icon: an "A" speech bubble drawn with a line in front of a filled "가" bubble with the letter cut out (drawn for this extension)
-  const ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" role="presentation" aria-hidden="true"><defs><mask id="sko-kg" maskUnits="userSpaceOnUse" x="0" y="0" width="28" height="28"><rect width="28" height="28" fill="#fff"/><path d="M13.75 14.05H17.05C17.05 16.65 16.05 18.45 14.25 19.45M20.65 13.05V20.45M20.65 16.65H22.75" fill="none" stroke="#000" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></mask></defs><path d="M5.5 3.5H15a3 3 0 0 1 3 3V10M5.5 3.5A3 3 0 0 0 2.5 6.5V12A3 3 0 0 0 5.5 15H6V18L9.2 15M7.4 12.1L10.2 6.4L13 12.1M8.5 10.1H11.9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 10.5H23.5A3 3 0 0 1 26.5 13.5V20A3 3 0 0 1 23.5 23H22.2V26.2L18.2 23H13A3 3 0 0 1 10 20V13.5A3 3 0 0 1 13 10.5Z" fill="currentColor" mask="url(#sko-kg)"/></svg>';
-  // For the profile menu (16px): less margin and thicker lines so it doesn't blur when scaled down
-  const ICON_SVG_SM = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" role="presentation" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.2H7.4L4.9 13.6V11.2H4.7A2.4 2.4 0 0 1 2.3 8.8V4.7A2.4 2.4 0 0 1 4.7 2.3H11.3A2.4 2.4 0 0 1 13.7 4.7V8.2"/><path d="M5.8 9.2L8 4.7L10.2 9.2M6.6 7.6H9.4"/><path d="M12.9 10.5H19.1A2.6 2.6 0 0 1 21.7 13.1V17.1A2.6 2.6 0 0 1 19.1 19.7H18.9V22.1L16.1 19.7H12.9A2.6 2.6 0 0 1 10.3 17.1V13.1A2.6 2.6 0 0 1 12.9 10.5Z"/><path d="M12.9 12.9H15.8C15.8 15.3 14.9 16.9 12.9 17.9M18.3 12.5V18M18.3 15.1H19.8"/></g></svg>';
+  // Translate button icon: 文 + A drawn exactly like Spicy's Line() icons (Icons.ts): 24 box, stroke 2, round caps and joins, no fill. Spicy's own CSS sizes it on every screen (grouped controls 50%, separate buttons 40%, popup dock 42%, card 18px), so its weight always matches the buttons next to it
+  const TR_BODY = '<path d="M2.25 5.2H16.65"/><path d="M9.45 2.6V5.2"/><path d="M14.05 5.8C12.85 9.6 8.85 15 3.85 18.6"/><path d="M6.05 8.4C7.25 11.4 10 14 13.2 16"/><path d="M13.75 21.4L17.75 11.9L21.75 21.4"/><path d="M15.5 18.08H20"/>';
+  const trIcon = (attrs, sw) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (sw || 2) + '" stroke-linecap="round" stroke-linejoin="round" ' + (attrs || '') + ' role="presentation" aria-hidden="true">' + TR_BODY + '</svg>';
+  // The on state in a toggle's white disc (48 box), as Spicy's KnockoutDisc: the glyph punched out at half the disc
+  const trKnock = id => '<mask id="' + id + '" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="48"><rect width="48" height="48" fill="#fff"/><g transform="translate(12 12)" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + TR_BODY + '</g></mask><circle cx="24" cy="24" r="24" fill="#fff" mask="url(#' + id + ')"/>';
+  const ICON_SVG = trIcon();
 
   // The on state punches the icon shape out of the white circle so the lyrics background shows as the icon colour (CSS mask)
   const GLYPH = 'url("data:image/svg+xml,' + encodeURIComponent(ICON_SVG.replace(/currentColor/g, '#000')) + '")';
@@ -4103,15 +4047,16 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
 
   // CSS
   const CSS = `
-    /* Design tokens v1 (DESIGN.md). The settings window, edit window and ⋯ menus use only these values. Named --ds-* so they never clash with --sko-line / --sko-field */
+    /* Design tokens v2 (DESIGN.md). The settings panel and its menus use only these values. Named --ds-* so they never clash with other names */
     :root {
-      --ds-bg: #282828; --ds-surface: #222222; --ds-raised: #1e1e1e; --ds-menu: #2c2c2c;
-      --ds-field: #333333; --ds-field-hi: #3d3d3d; --ds-line: #2e2e2e;
-      --ds-t1: #ffffff; --ds-t2: #a7a7a7; --ds-t3: #6f6f6f;
-      --ds-green: #1ed760; --ds-red: #ff8a80; --ds-red-strong: #ff6b5f; --ds-red-fill: #e5534b; --ds-orange: #ffb066; --ds-yellow: #ffd166; --ds-blue: #8ecbff;
-      --ds-fs-xs: 11px; --ds-fs-sm: 12.5px; --ds-fs-md: 13.5px; --ds-fs-lg: 14.5px; --ds-fs-xl: 16px; --ds-fs-2xl: 20px;
-      --ds-r-sm: 6px; --ds-r-md: 10px; --ds-r-lg: 12px; --ds-r-pill: 999px;
-      --ds-h-field: 40px; --ds-h-btn: 36px; --ds-h-btn-sm: 30px; --ds-h-tab: 34px; --ds-h-icon: 32px; --ds-h-row: 60px;
+      --ds-bg: #121212; --ds-surface: #1f1f1f; --ds-raised: #282828; --ds-menu: #282828;
+      --ds-field: #2a2a2a; --ds-field-hi: #333333;
+      --ds-t1: #ffffff; --ds-t2: #b3b3b3;
+      --ds-accent: #ffffff; --ds-accent-hi: #e6e6e6; --ds-on: #000000;
+      --ds-red: #ff8f87; --ds-red-fill: #d3352f; --ds-orange: #ffb35c; --ds-yellow: #ffd76a; --ds-mint: #86e3c6;
+      --ds-fs-xs: 11px; --ds-fs-sm: 12px; --ds-fs-md: 14px; --ds-fs-lg: 16px;
+      --ds-r-sm: 4px; --ds-r-md: 8px; --ds-r-lg: 8px; --ds-r-pill: 999px;
+      --ds-h-field: 40px; --ds-ease: cubic-bezier(.2,.8,.2,1);
     }
     /* The translation box is drawn like Spicy draws "not yet sung lines": the glyph fill is transparent and the shape is drawn only with text-shadow. So
        - the line's --BlurAmount (blur growing with distance from the active line) applies as is
@@ -4170,7 +4115,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
          and the same text is overlaid with an absolute ::after; out-of-flow text isn't clipped */
       visibility: hidden !important; position: relative;
       pointer-events: none;
-      transition: --sko-a 0.2s cubic-bezier(0.61, 1, 0.88, 1) !important;
+      transition: --sko-a 0.2s cubic-bezier(0.61, 1, 0.88, 1), transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important; transform-origin: left top;
     }
     /* Static lyrics have no line state, so no line-opacity correction */
     #SpicyLyricsPage .LyricsContainer .LyricsContent .SpicyLyricsScrollContainer[data-lyrics-type="Static"] .line > .sko-box { --sko-o: 1; }
@@ -4194,12 +4139,21 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     /* On hover Spicy raises line opacity to 1, so the translation lowers its alpha by that much and doesn't get brighter */
     #SpicyLyricsPage .LyricsContainer .LyricsContent .line.NotSung:hover > .sko-box,
     #SpicyLyricsPage .LyricsContainer .LyricsContent .line.Sung:hover > .sko-box { --sko-o: var(--Vocal-Hover-opacity, 1) !important; }
-    #SpicyLyricsPage .LyricsContainer[data-sko-off] .sko-box:not(.sko-out) { display: none !important; }
+    #SpicyLyricsPage .LyricsContainer .LyricsContent .line:is(.OppositeAligned, .rtl) > .sko-box { transform-origin: right top; }
+    /* Translation off (data-sko-off on the lyrics container), done like Spicy's romanization row when romanization is turned off (Mixed.css :not(.RomanizedRowsShown) .RomanizedRow):
+       the box stays in its line but takes no space at once, slides back up under the line (transform 0.3s) and its glyphs fade (opacity 0.12s ease-out).
+       Switched on, the same box opens again from there (the transform / opacity transitions of the box and its ::after), so on and off are one attribute and no box is made or removed */
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer[data-sko-off] .LyricsContent .line > .sko-box.sko-box {
+      height: 0 !important; min-height: 0 !important; margin: 0 !important; overflow: visible !important;
+      transform: translateY(-0.6em) scale(0.8); animation: none !important; transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1) !important;
+    }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer[data-sko-off] .LyricsContent .line > .sko-box.sko-box::after { opacity: 0 !important; animation: none !important; transition: opacity 0.12s ease-out !important; }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer[data-sko-off] .LyricsContent .line > .sko-box.sko-box.sko-wait { display: none !important; }
     /* When the line changes, the translation alpha must change with the same time and curve as Spicy's line opacity, or the past line's translation flashes.
        (Spicy: word-synced 0.2s cubic-bezier(0.61,1,0.88,1) = default rule / sentence-synced 0.2s cubic-bezier(0.37,0,0.63,1) / fullscreen minimal 0.4s linear) */
     #SpicyLyricsPage .LyricsContainer .LyricsContent .SpicyLyricsScrollContainer[data-lyrics-type="Line"] .line > .sko-box,
-    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.sko-ls > .sko-box { transition: --sko-a 0.2s cubic-bezier(0.37, 0, 0.63, 1) !important; }
-    #SpicyLyricsPage#SpicyLyricsPage.SpicyRenderer.Fullscreen.MinimalLyricsMode:not(.CompactMode) .LyricsContainer .LyricsContent .line:not(.musical-line) > .sko-box { transition: --sko-a 0.4s linear !important; }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.sko-ls > .sko-box { transition: --sko-a 0.2s cubic-bezier(0.37, 0, 0.63, 1), transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important; }
+    #SpicyLyricsPage#SpicyLyricsPage.SpicyRenderer.Fullscreen.MinimalLyricsMode:not(.CompactMode) .LyricsContainer .LyricsContent .line:not(.musical-line) > .sko-box { transition: --sko-a 0.4s linear, transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important; }
     /* Sentence-synced (Line) / Static: doesn't read Spicy's brightness variable; fixed alpha per state, so the translation never turns white like the original even if the variable is read differently. Seen brightness = alpha x line opacity = same as word-synced */
     #SpicyLyricsPage .LyricsContainer .LyricsContent .SpicyLyricsScrollContainer:not([data-lyrics-type="Syllable"]) .line > .sko-box { --sko-a: 0.35; }
     #SpicyLyricsPage .LyricsContainer .LyricsContent .SpicyLyricsScrollContainer:not([data-lyrics-type="Syllable"]) .line.Active > .sko-box { --sko-a: min(var(--sko-acap, 0.6), calc(0.36 * var(--sko-bright-ls, 1.3))); }
@@ -4215,6 +4169,15 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.sko-ls.NotSung:hover > .sko-box { --sko-a: 0.255 !important; }
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.sko-ls.Sung:hover > .sko-box { --sko-a: 0.3 !important; }
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.sko-ls:not(.NotSung):not(.Sung):not(.Active) > .sko-box { --sko-o: 1; --sko-a: min(var(--sko-acap, 0.6), calc(0.255 * var(--sko-bright-ls, 1.3))); }
+    /* Brightness (1.28.4): the same as Spicy's romanization row (Mixed.css .RomanizedRow), which the translation sits beside. The row is drawn at opacity 0.65 with text-shadow alpha --gradient-alpha-end (not sung) or --gradient-alpha (being sung, sung, static), inside its line, so the line's own opacity multiplies it.
+       The translation does the same: alpha = 0.65 x the line's gradient alpha, and the line's opacity comes on top (the box sits inside the line). Not sung 0.51 x 0.2275, being sung 0.5525, sung 0.497 x 0.5525 — the numbers the row has. A background vocal's row uses 0.3 / 0.6. The brightness setting still raises the line being sung. Beats every rule above (the older ones matched the unsung original's glyphs instead) */
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-box { --sko-a: calc(0.65 * var(--gradient-alpha-end, 0.35)) !important; }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.Sung > .sko-box.sko-box { --sko-a: calc(0.65 * var(--gradient-alpha, 0.85)) !important; }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.Active > .sko-box.sko-box { --sko-a: min(var(--sko-acap, 0.6), calc(0.65 * var(--gradient-alpha, 0.85) * var(--sko-bright, 1))) !important; }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .SpicyLyricsScrollContainer[data-lyrics-type="Static"] .line > .sko-box.sko-box { --sko-a: calc(0.65 * var(--gradient-alpha, 0.85)) !important; }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.bg-line > .sko-box.sko-box { --sko-a: calc(0.65 * 0.3) !important; }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.bg-line.Sung > .sko-box.sko-box { --sko-a: calc(0.65 * 0.6) !important; }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.bg-line.Active > .sko-box.sko-box { --sko-a: min(var(--sko-acap, 0.6), calc(0.65 * 0.6 * var(--sko-bright, 1))) !important; }
     /* The colour is drawn with text-shadow only; applied again with a stronger selector so Spicy's other rules (glyph colour, fill of the line being sung) can't override it */
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-box {
       color: transparent !important; -webkit-text-fill-color: transparent !important;
@@ -4237,13 +4200,15 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     #SpicyLyricsPage#SpicyLyricsPage:has(.LyricsContainer .LyricsSkeleton.active, .LyricsContainer .loaderContainer.active) .LyricsContainer .LyricsContent .line > .sko-box.sko-box.sko-box::after,
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent.HiddenTransitioned .line > .sko-box.sko-box.sko-box,
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent.HiddenTransitioned .line > .sko-box.sko-box.sko-box::after { visibility: hidden !important; }
+    /* Released right after a whole redraw (data-sko-rel, a moment after data-sko-hold): the translation shows with the original in a short fade, as the romanization row shows with its line */
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer[data-sko-rel] .LyricsContent .line > .sko-box.sko-box::after { transition: opacity 0.12s ease-out; }
     /* Right after the whole list is redrawn (data-sko-hold, holdFresh) the original appears late, so translation glyphs and the bar stay briefly transparent; when released they fade in with the opacity transition below */
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer[data-sko-hold] .LyricsContent .line > .sko-box.sko-box.sko-box::after,
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer[data-sko-hold] .LyricsContent .line > .sko-box.sko-box.sko-wait > .sko-sk { opacity: 0 !important; transition: none !important; }
     /* The translation glyphs are drawn here: absolute glyphs overlaid on the box text; colour is inherited from the box (text-shadow is inherited) */
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-box::after {
       content: attr(data-ko); position: absolute; left: 0; top: 0; right: 0;
-      visibility: visible; pointer-events: none; transition: opacity 0.35s cubic-bezier(0.22, 1, 0.36, 1); /* Release of the redraw hold: the pace of Spicy's romanization row */
+      visibility: visible; pointer-events: none; transition: opacity 0.35s cubic-bezier(0.22, 1, 0.36, 1); /* Opening again after switch-off: the pace of Spicy's romanization row */
       color: transparent !important; -webkit-text-fill-color: transparent !important; background: none !important;
       white-space: inherit; unicode-bidi: inherit; text-align: inherit;
     }
@@ -4270,6 +4235,8 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     /* Brightness fades on the glyph layer (::after) by opacity, which the compositor runs; the box's own opacity is locked to 1 above. Until 1.26.0 the fade went through --sko-k in the text-shadow colour, which restyled, laid out and repainted every box each frame */
     #SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-new::after { animation: sko-open-o 0.35s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both; }
     #SpicyLyricsPage .LyricsContainer .LyricsContent .line:is(.OppositeAligned, .rtl) > .sko-box.sko-new { transform-origin: right top; }
+    /* Switched on by the button: no wait before opening, as the boxes already in the lines open at once too */
+    #SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-new.sko-now, #SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-new.sko-now::after { animation-delay: 0s; }
     @keyframes sko-open-t { from { transform: translateY(-0.6em) scale(0.8); } to { transform: translateZ(0); } }
     @keyframes sko-open-o { from { opacity: 0; } to { opacity: 1; } }
     /* The awaited translation taking the place of its loading bar: the place is already open, so it only settles a little, at once */
@@ -4297,6 +4264,8 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-box.sko-out { animation: none; visibility: hidden !important; }
       #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-box.sko-out::after { animation: none; visibility: hidden !important; }
       #SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-wait > .sko-sk { animation: sko-in 0.2s ease-out forwards; }
+      #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-box { transform: none !important; }
+      #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-box::after { transition: none !important; } /* switching on / off: no slide and no fade */
     }
     /* Translating indicator: same position and style as the status label of Spicy's loading skeleton; hidden while the skeleton / spinner is up so they don't overlap */
     #SpicyLyricsPage:has(.LyricsContainer .LyricsSkeleton.active, .LyricsContainer .loaderContainer.active) :is(.sko-status, .sko-note) { display: none !important; }
@@ -4350,7 +4319,6 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     summary.sko-lg-h { cursor: pointer; }
     .sko-lg-all { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
     .sko-log-ln.diff { border-left-color: #ffcc4d; }
-    .sko-lg-raw { margin: 0; padding: 8px 10px; border-radius: 8px; background: #232323; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 ui-monospace, Menlo, monospace; max-height: 220px; overflow: auto; }
     .sko-status .sko-dots { display: inline-flex; gap: 0.2em; margin-left: 0.3em; }
     .sko-status .sko-dots i { display: block; width: 0.3em; height: 0.3em; border-radius: 50%; background: currentColor; opacity: 0.25; animation: sko-dot 1.2s ease-in-out infinite; }
     .sko-status .sko-dots i:nth-child(2) { animation-delay: 0.16s; }
@@ -4359,29 +4327,30 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     @keyframes sko-dot { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
     /* Translate toggle (floating): lower right of the lyrics area, looking like Spicy's round view-control buttons (same background and blur variables, hover and press motion, thin ring); only the icon is ours.
        Inside the sidebar card / PiP Spotify's own button rules can override it, so those selectors repeat it with higher priority */
+    /* Same look as Spicy's separate frosted round buttons (default.css .ViewControl, NPVLyrics.css .CardControl): material background and blur, 92% white glyph, the same shadows, hover and press */
     .sko-btn {
       position: absolute; right: 1rem; bottom: 1rem; z-index: 12;
       width: clamp(32px, calc(var(--ViewControlSize, 36px) * 1.1), 48px); height: clamp(32px, calc(var(--ViewControlSize, 36px) * 1.1), 48px);
       aspect-ratio: 1; padding: 0; border: 0; border-radius: 100rem; cursor: pointer;
       display: inline-flex; align-items: center; justify-content: center;
-      background: var(--material-regular-bg, rgba(255,255,255,0.1));
-      -webkit-backdrop-filter: var(--material-regular-blur, blur(18px) saturate(1.3)); backdrop-filter: var(--material-regular-blur, blur(18px) saturate(1.3));
+      background: var(--material-regular-bg, rgba(0, 0, 0, 0.1));
+      -webkit-backdrop-filter: var(--material-regular-blur, blur(12px) saturate(1.6) brightness(1.05)); backdrop-filter: var(--material-regular-blur, blur(12px) saturate(1.6) brightness(1.05));
       color: var(--color-text-primary, hsla(0, 0%, 100%, 0.92));
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+      box-shadow: 0 10px 24px -8px rgba(8, 10, 18, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.36), inset 0 0 0 1px rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.18);
       transform-origin: center; -webkit-app-region: no-drag;
       transition: scale 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.3s cubic-bezier(0.4, 0, 0.2, 1), background 0.3s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease;
     }
     #SpicyLyricsNPVCard .sko-btn, .spicy-pip-wrapper .sko-btn {
       display: inline-flex !important; align-items: center; justify-content: center; border: 0 !important; border-radius: 100rem !important; padding: 0 !important;
-      background: var(--material-regular-bg, rgba(255,255,255,0.1)) !important;
-      -webkit-backdrop-filter: var(--material-regular-blur, blur(18px) saturate(1.3)) !important; backdrop-filter: var(--material-regular-blur, blur(18px) saturate(1.3)) !important;
+      background: var(--material-regular-bg, rgba(0, 0, 0, 0.1)) !important;
+      -webkit-backdrop-filter: var(--material-regular-blur, blur(12px) saturate(1.6) brightness(1.05)) !important; backdrop-filter: var(--material-regular-blur, blur(12px) saturate(1.6) brightness(1.05)) !important;
       color: var(--color-text-primary, hsla(0, 0%, 100%, 0.92)) !important;
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28) !important;
+      box-shadow: 0 10px 24px -8px rgba(8, 10, 18, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.36), inset 0 0 0 1px rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.18) !important;
     }
     .sko-btn[hidden], #SpicyLyricsNPVCard .sko-btn[hidden], .spicy-pip-wrapper .sko-btn[hidden] { display: none !important; }
     .sko-btn:hover, #SpicyLyricsNPVCard .sko-btn:hover, .spicy-pip-wrapper .sko-btn:hover {
       scale: 1.015; color: #fff !important; background: rgba(255, 255, 255, 0.12) !important;
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42) !important;
+      box-shadow: 0 14px 32px -8px rgba(8, 10, 18, 0.5), 0 0 22px -4px rgba(255, 255, 255, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.48), inset 0 0 0 1px rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.24) !important;
     }
     .sko-btn:active { scale: 0.94; }
     .sko-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -4391,33 +4360,50 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       background: rgba(255,255,255,0.8) !important; box-shadow: none !important;
       -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
       -webkit-mask-image: ${GLYPH}, linear-gradient(#000, #000);
-      -webkit-mask-size: 62% 62%, 100% 100%; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center;
+      -webkit-mask-size: 50% 50%, 100% 100%; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center;
       -webkit-mask-composite: xor;
       mask-image: ${GLYPH}, linear-gradient(#000, #000);
-      mask-size: 62% 62%, 100% 100%; mask-repeat: no-repeat; mask-position: center;
+      mask-size: 50% 50%, 100% 100%; mask-repeat: no-repeat; mask-position: center;
       mask-composite: exclude;
     }
     .sko-btn.on svg { opacity: 0; }
-    .sko-btn svg { width: 62%; height: 62%; pointer-events: none; }
+    .sko-btn svg { width: 50%; height: 50%; pointer-events: none; }
     /* Setting: show the button only when the mouse is over the lyrics view */
-    .LyricsContainer[data-sko-btnhover] > .sko-btn { opacity: 0; }
-    .LyricsContainer[data-sko-btnhover]:hover > .sko-btn,
-    .LyricsContainer[data-sko-btnhover] > .sko-btn:hover,
-    .LyricsContainer[data-sko-btnhover] > .sko-btn:focus-visible { opacity: 1; }
     #SpicyLyricsNPVCard .sko-btn { right: 0.6rem; bottom: 0.6rem; width: 36px; height: 36px; }
     .spicy-pip-wrapper .sko-btn { right: 0.7rem; bottom: 0.7rem; width: 38px; height: 38px; }
     /* Spicy 6.5+ puts its own buttons at the bottom right (scroll to active line, Lyrics / Queue switch), so the floating button (used only without Spicy's view controls) moves to the top right; the sidebar card keeps the bottom right */
     #SpicyLyricsPage .LyricsContainer > .sko-btn { top: 1rem; bottom: auto; }
     #SpicyLyricsNPVCard #SpicyLyricsPage .LyricsContainer > .sko-btn, #SpicyLyricsNPVCard .LyricsContainer > .sko-btn { top: auto; bottom: 0.6rem; }
     /* The translate toggle in Spicy's view controls: Spicy's .ViewControl rules give size and shape; "on" is the white disc with the glyph cut out, like Spicy's toggles. Also covers Spicy without grouped controls */
-    #SpicyLyricsPage .ViewControls .ViewControl.sko-vc { position: relative; padding: 0; }
-    #SpicyLyricsPage .ViewControls .ViewControl.sko-vc[hidden] { display: none !important; }
-    #SpicyLyricsPage .ViewControls .ViewControl.sko-vc > svg.sko-vg { height: 50% !important; width: auto !important; transition: opacity 0.24s cubic-bezier(0.23, 1, 0.32, 1); }
-    #SpicyLyricsPage .ViewControls .ViewControl.sko-vc > svg.sko-kd { position: absolute; inset: 0; width: 100% !important; height: 100% !important; overflow: visible; pointer-events: none;
+    #SpicyLyricsPage :is(.ViewControls, .ViewSwitch) .ViewControl.sko-vc { position: relative; padding: 0; }
+    #SpicyLyricsPage :is(.ViewControls, .ViewSwitch) .ViewControl.sko-vc[hidden] { display: none !important; }
+    #SpicyLyricsPage :is(.ViewControls, .ViewSwitch) .ViewControl.sko-vc > svg.sko-vg { transition: opacity 0.24s cubic-bezier(0.23, 1, 0.32, 1); }
+    #SpicyLyricsPage :is(.ViewControls, .ViewSwitch) .ViewControl.sko-vc > svg.sko-kd { position: absolute; inset: 0; width: 100% !important; height: 100% !important; overflow: visible; pointer-events: none;
       opacity: 0; scale: 0.8; transition: opacity 0.24s cubic-bezier(0.23, 1, 0.32, 1), scale 0.24s cubic-bezier(0.23, 1, 0.32, 1); }
-    #SpicyLyricsPage .ViewControls .ViewControl.sko-vc[aria-pressed="true"] > svg.sko-kd { opacity: var(--KnockoutOpacity, 0.82); scale: 1; }
-    #SpicyLyricsPage .ViewControls .ViewControl.sko-vc[aria-pressed="true"] > svg.sko-vg { opacity: 0; }
-    #SpicyLyricsPage:where(:not(.Exp_GroupedViewControls)) .ViewControls .ViewControl.sko-vc[aria-pressed="true"] { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    #SpicyLyricsPage :is(.ViewControls, .ViewSwitch) .ViewControl.sko-vc[aria-pressed="true"] > svg.sko-kd { opacity: var(--KnockoutOpacity, 0.82); scale: 1; }
+    #SpicyLyricsPage :is(.ViewControls, .ViewSwitch) .ViewControl.sko-vc[aria-pressed="true"] > svg.sko-vg { opacity: 0; }
+    #SpicyLyricsPage:where(:not(.Exp_GroupedViewControls)) :is(.ViewControls, .ViewSwitch) .ViewControl.sko-vc[aria-pressed="true"] { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    /* Fullscreen / Cinema View with Spicy's Lyrics / Queue switch (bottom corner capsule): the toggle takes a seat of its own at the corner end, after the romanization seat. The capsule's seat rules (QueueView.css) are restated for it */
+    #SpicyLyricsPage .ViewSwitch .ViewSwitchSeat_Sko { justify-content: flex-end; }
+    #SpicyLyricsPage.NowBarSide__Right:not(.CompactMode, .ForcedCompactMode) .ViewSwitch .ViewSwitchSeat_Sko { justify-content: flex-start; }
+    #SpicyLyricsPage .ViewSwitch .ViewSwitchSeat_Sko.sko-open { width: calc(var(--ViewSwitchSize) * 1.2); transition-delay: 0s; }
+    #SpicyLyricsPage .ViewSwitch .ViewSwitchSeat_Sko > .ViewControl.sko-vc { flex: none; display: grid; place-items: center; width: var(--ViewSwitchSize); height: var(--ViewSwitchSize); margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: rgba(255,255,255,0.92); cursor: pointer; }
+    #SpicyLyricsPage:not(.Exp_GroupedViewControls) .ViewSwitch .ViewSwitchSeat_Sko > .ViewControl > svg.sko-vg { width: 50%; height: 50%; }
+    #SpicyLyricsPage .ViewSwitch .ViewSwitchSeat_Sko > .ViewControl.sko-vc:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    /* Sidebar card (and the sidebar view of it): the toggle is one more round button in the card's button row (first in the card header, last in the expanded row). Same on state as the floating button: the glyph punched out of a white circle */
+    #SpicyLyricsNPVCard .CardControl.sko-cc[hidden] { display: none !important; }
+    #SpicyLyricsNPVCard .CardControl.sko-cc svg { pointer-events: none; }
+    #SpicyLyricsNPVCard .CardControl.sko-cc.on, #SpicyLyricsNPVCard .CardControl.sko-cc.on:hover {
+      background: rgba(255,255,255,0.8) !important; box-shadow: none !important;
+      -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+      -webkit-mask-image: ${GLYPH}, linear-gradient(#000, #000);
+      -webkit-mask-size: 18px 18px, 100% 100%; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center;
+      -webkit-mask-composite: xor;
+      mask-image: ${GLYPH}, linear-gradient(#000, #000);
+      mask-size: 18px 18px, 100% 100%; mask-repeat: no-repeat; mask-position: center;
+      mask-composite: exclude;
+    }
+    #SpicyLyricsNPVCard .CardControl.sko-cc.on svg { opacity: 0; }
     /* Fullscreen / Cinema View (Spicy 6.5+): "Up Next" and the pinned credits take the bottom of the lyrics column, so the translating indicator and failure notice move to the top */
     #SpicyLyricsPage.Fullscreen .LyricsContainer > :is(.sko-status, .sko-note) { top: 1.1rem; bottom: auto; }
     /* PiP: Spicy's PiP layers (controls, drag area) can sit over the button; keep it on top, clickable and out of the window drag area */
@@ -4426,905 +4412,304 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
        The button lives on the ContentBox (above the dock) at its usual bottom-right spot.
        The notices stay in the lyrics area and rise with the dock: --sko-lift (0..1) is copied from Spicy's --DockLift by syncDockLift */
     .spicy-pip-wrapper #SpicyLyricsPage.Exp_PopupDock .ContentBox > .sko-btn { bottom: calc(var(--PD_IdleH, 0px) + 0.7rem); z-index: 100000 !important; }
-    .spicy-pip-wrapper #SpicyLyricsPage.Exp_PopupDock .ContentBox > .sko-btn.sko-hov { opacity: 0; }
-    .spicy-pip-wrapper #SpicyLyricsPage.Exp_PopupDock .ContentBox:hover > .sko-btn.sko-hov, .spicy-pip-wrapper #SpicyLyricsPage.Exp_PopupDock .ContentBox > .sko-btn.sko-hov:focus-visible { opacity: 1; }
     .spicy-pip-wrapper #SpicyLyricsPage.Exp_PopupDock :is(.sko-status, .sko-note) { bottom: calc(var(--sko-lift, 1) * var(--PD_Reserve, 0px) + 1.1rem); }
 
-    /* Settings window */
-    .sko-set { --sko-acc: #8b6fd6; --sko-acc2: #b9a7ff; display: flex; flex-direction: column; gap: 14px; color: #eee; font-size: 14px;
-      height: min(74vh, 780px); min-height: 0; } /* Fixed height: the tab row and the bottom song row stay in place on every tab (the content scrolls inside) */
-    .sko-set :focus-visible { outline: 2px solid var(--sko-acc2); outline-offset: 2px; }
-    /* Top notice (no engine on etc.) */
-    .sko-banner { gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.45;
-      background: rgba(255, 176, 102, 0.12); color: #ffd2a6; border: 1px solid rgba(255, 176, 102, 0.28); }
-    .sko-banner[hidden] { display: none; }
-    .sko-banner b { color: #fff; }
-    .sko-banner .sko-link { margin-left: auto; flex: none; color: #ffd2a6; }
-    /* Tabs */
-    .sko-tabs { display: flex; background: rgba(255,255,255,0.06); }
-    .sko-tab { position: relative; flex: 1; border: 0; background: transparent; color: rgba(255,255,255,0.7); font-size: 13.5px; font-weight: 700;
-      padding: 9px 10px; border-radius: 9px; cursor: pointer; white-space: nowrap; transition: background 0.15s ease, color 0.15s ease; }
-    .sko-tab:hover { color: #fff; background: rgba(255,255,255,0.08); }
-    .sko-tab[aria-selected="true"] { background: var(--sko-acc); color: #fff; }
-    .sko-tab .sko-dot { position: absolute; top: 7px; right: 9px; width: 7px; height: 7px; border-radius: 50%; background: #ffb066; }
-    .sko-tab .sko-dot[hidden] { display: none; }
-    /* The window has a fixed height, so this area takes the rest and scrolls */
-    .sko-panes { flex: 1 1 auto; min-height: 0; padding: 2px 6px 2px 2px; }
-    .sko-pane { display: flex; flex-direction: column; gap: 22px; }
-    .sko-pane[hidden] { display: none; }
-    .sko-sec { display: flex; flex-direction: column; gap: 8px; }
-    .sko-sec > h4 { margin: 0; }
-    .sko-hint { font-size: 12px; color: rgba(255,255,255,0.6); line-height: 1.5; }
-    .sko-row { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 10px; background: rgba(255,255,255,0.06); }
-    .sko-row .sko-txt { flex: 1; min-width: 0; }
-    .sko-row .sko-name { font-weight: 600; }
-    .sko-row .sko-sub { font-size: 12px; color: rgba(255,255,255,0.58); margin-top: 2px; line-height: 1.45; }
-    .sko-row .sko-name { display: flex; align-items: center; gap: 8px; }
-    .sko-row .sko-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .sko-row .sko-mdl { min-width: 0; background: rgba(255,255,255,0.09); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sko-row .sko-mdl[hidden] { display: none; }
-    .sko-row .sko-sub.warn { color: #ffb066; }
-    .sko-num { flex: none; width: 24px; height: 24px; line-height: 24px; border-radius: 50%; text-align: center; font-size: 12px; background: rgba(255,255,255,0.1); color: rgba(255,255,255,0.8); font-weight: 700; }
-    .sko-sw { position: relative; display: inline-block; width: 42px; height: 24px; flex: none; }
-    .sko-sw input { opacity: 0; width: 0; height: 0; position: absolute; }
-    .sko-sw span { position: absolute; inset: 0; border-radius: 12px; background: rgba(255,255,255,0.22); transition: background 0.2s; cursor: pointer; }
-    .sko-sw span::before { content: ''; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.2s; }
-    .sko-sw input:checked + span { background: var(--sko-acc); }
-    .sko-sw input:checked + span::before { transform: translateX(18px); }
-    .sko-sw input:focus-visible + span { outline: 2px solid var(--sko-acc2); outline-offset: 2px; }
-    .sko-b { background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 0.15s ease, border-color 0.15s ease; }
-    .sko-b:hover { background: rgba(255,255,255,0.18); }
-    .sko-b:active { transform: translateY(1px); }
-    .sko-b.armed { background: #c0392b; border-color: #c0392b; }
-    .sko-b.primary { background: var(--sko-acc); border-color: var(--sko-acc); }
-    .sko-b.primary:hover { background: #9a80e0; }
-    .sko-b.primary.armed, .sko-b.primary.armed:hover { background: #c0392b; border-color: #c0392b; }
-    .sko-b.sm { padding: 3px 8px; }
-    /* Delete button: red border */
-    .sko-b.danger { border-color: rgba(255,120,110,0.65); color: #ffb4a8; background: rgba(255,90,80,0.08); }
-    .sko-b.danger:hover { background: rgba(255,90,80,0.18); }
-    .sko-b.danger.armed, .sko-b.danger.armed:hover { background: #c0392b; border-color: #c0392b; color: #fff; }
-    .sko-danger { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid rgba(255,120,110,0.28); background: rgba(255,90,80,0.06); }
-    .sko-card .sko-danger { margin-top: 2px; }
-    .sko-danger .sko-txt { flex: 1; min-width: 0; }
-    .sko-danger .sko-name { font-weight: 600; }
-    .sko-danger .sko-sub { font-size: 12px; color: rgba(255,255,255,0.58); margin-top: 2px; line-height: 1.45; }
-    /* Show saved song list: a prominent button that fills the full width */
-    .sko-b.sko-listbtn { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 13px 16px; border-radius: 12px; font-size: 14.5px; font-weight: 700;
-      background: rgba(139,111,214,0.24); border-color: rgba(185,167,255,0.55); }
-    .sko-b.sko-listbtn:hover { background: rgba(139,111,214,0.36); }
-    .sko-b.sko-listbtn::after { content: ''; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); margin-right: 4px; transition: transform 0.15s ease; }
-    .sko-b.sko-listbtn[aria-expanded="true"]::after { transform: rotate(45deg); }
-    .sko-b.sko-listbtn[disabled]::after { display: none; }
-    .sko-row.sko-subrow { margin-top: -2px; padding-left: 30px; background: rgba(255,255,255,0.035); }
-    .sko-row[hidden] { display: none; }
-    .sko-nowb { display: flex; flex: none; }
-    /* Version next to the title */
-    .sko-ver { margin-left: 10px; font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.45); vertical-align: middle; }
-    .sko-verline { text-align: right; margin-top: -6px; }
-    .sko-b[disabled] { opacity: 0.4; cursor: default; transform: none; }
-    .sko-in, .sko-sel { background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; padding: 8px 10px; font-size: 13px; min-width: 0; }
-    .sko-in:focus, .sko-sel:focus { border-color: var(--sko-acc2); outline: none; }
-    .sko-in { flex: 1; }
-    /* API key field: a textarea made to look like a one-line input, text hidden as dots */
-    .sko-key { height: 36px; box-sizing: border-box; resize: none; overflow: hidden; white-space: pre; line-height: 20px; font-family: inherit; -webkit-text-security: disc; }
-    .sko-key.show { -webkit-text-security: none; }
-    /* API key field and 'Show' button: height and margins set directly so they sit at the same height on the same line even if Spotify's default font and margins differ */
-    .sko-ctl.sko-keyrow { align-items: stretch; }
-    .sko-keyrow > .sko-key { vertical-align: top; }
-    .sko-keyrow > .sko-keyshow { flex: none; height: 36px; margin: 0; padding-top: 0; padding-bottom: 0; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-width: 64px; line-height: 1; vertical-align: top; }
-    .sko-edwin.sko-bk { width: min(100%, 340px); }
-    .sko-edwin.sko-bk .sko-edwin-b { gap: 10px; }
-    .sko-edwin.sko-rawv { width: min(100%, 580px); }
-    .sko-fsp { flex: 1; }
-    .sko-row.sko-off { opacity: 0.5; }
-    .sko-xfer { width: 100%; box-sizing: border-box; resize: vertical; flex: none; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.5; }
-    .sko-lw { display: flex; flex-direction: column; gap: 8px; }
-    .sko-lw[hidden] { display: none; }
-    .sko-card { display: flex; flex-direction: column; gap: 16px; padding: 16px; border-radius: 12px; background: rgba(255,255,255,0.06); }
-    .sko-fl { display: flex; flex-direction: column; gap: 6px; }
-    .sko-fh { display: flex; justify-content: space-between; align-items: baseline; }
-    .sko-ctl { display: flex; gap: 8px; align-items: center; }
-    .sko-ctl .sko-in, .sko-grow { flex: 1; }
-    .sko-between { justify-content: flex-start; gap: 12px; }
-    .sko-link { background: none; border: 0; padding: 0; color: var(--sko-acc2); font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; }
-    .sko-link:hover { text-decoration: underline; }
-    .sko-hint.ok { color: #7fe3a0; } .sko-hint.err { color: #ff8a80; } .sko-hint.warn { color: #ffb066; }
-    .sko-hint[hidden] { display: none; }
-    .sko-sel option { background: #222; color: #fff; }
-    .sko-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .sko-lab { width: 86px; flex: none; color: rgba(255,255,255,0.7); font-size: 13px; }
-    .sko-count { font-size: 13px; color: rgba(255,255,255,0.8); }
-    .sko-count b { font-size: 18px; color: #fff; margin-right: 2px; }
-    /* Fixed at the bottom: current song + re-translate */
-    .sko-now { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,0.08); }
-    .sko-now img { height: 52px; border-radius: 6px; object-fit: cover; background: rgba(255,255,255,0.1); flex: none; }
-    .sko-now .sko-song { flex: 1; min-width: 0; }
-    .sko-now .sko-t { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sko-now .sko-a { overflow: hidden; text-overflow: ellipsis; }
-    .sko-now .sko-st { color: rgba(255,255,255,0.78); -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    .sko-now .sko-st.err { color: #ff8a80; }
-    .sko-erow { position: relative; user-select: none; }
-    .sko-erow.drag { z-index: 3; background: rgba(255,255,255,0.16); box-shadow: 0 8px 22px rgba(0,0,0,0.45); cursor: grabbing; transition: none; will-change: transform; }
-    /* While dragging, other rows slide aside into the gap */
-    .sko-elist.dragging .sko-erow:not(.drag) { transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); will-change: transform; }
-    @media (prefers-reduced-motion: reduce) { .sko-elist.dragging .sko-erow:not(.drag) { transition: none; } }
-    .sko-erow > .sko-b { flex: none; }
-    .sko-grip { flex: none; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; background: rgba(255,255,255,0.06);
-      transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease; }
-    .sko-grip svg { fill: currentColor; pointer-events: none; }
-    .sko-grip:hover, .sko-grip:focus-visible { background: rgba(255,255,255,0.16); color: #fff; }
-    .sko-grip:focus-visible { box-shadow: 0 0 0 2px var(--sko-acc); }
-    .sko-erow.drag .sko-grip { cursor: grabbing; color: #fff; background: var(--sko-acc); transform: scale(1.06); }
-    /* Step buttons all have the same width (so a 3-step group has the same width however many characters each row has) */
-    .sko-seg { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(72px, 1fr); flex: none; gap: 2px; padding: 3px; border-radius: 10px; background: rgba(255,255,255,0.08); }
-    .sko-seg button { border: 0; background: transparent; color: rgba(255,255,255,0.7); font-size: 13px; font-weight: 600; padding: 6px 8px; text-align: center; border-radius: 8px; cursor: pointer; white-space: nowrap; transition: background 0.15s ease, color 0.15s ease; }
-    .sko-seg button:hover { color: #fff; background: rgba(255,255,255,0.1); }
-    .sko-seg button.on { background: var(--sko-acc); color: #fff; }
-    /* Display tab preview: how the translation looks on a dark / light background */
-    .sko-prev { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .sko-pv { position: relative; overflow: hidden; border-radius: 10px; box-sizing: border-box; }
-    .sko-pv.dark { background: linear-gradient(135deg, #1d4a4f, #14243a); }
-    .sko-pv.light { background: linear-gradient(135deg, #e2a77f, #c9b08f); }
-    .sko-pv .pl { font-size: 22px; font-weight: 800; line-height: 1.2; color: #fff; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sko-pv .pk { font-weight: 600; line-height: 1.3; white-space: pre-wrap; color: rgba(255,255,255,var(--pa, 0.5));
-      transition: font-size 0.3s cubic-bezier(0.22, 1, 0.36, 1), margin 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
-    .sko-pv .pn { font-size: 22px; font-weight: 800; line-height: 1.2; color: rgba(255,255,255,0.32); filter: blur(var(--pb, 1.25px)); white-space: nowrap; overflow: hidden; }
-    .sko-pv .pt { position: absolute; right: 10px; top: 8px; font-size: 11px; font-weight: 700; color: rgba(0,0,0,0.45); }
-    .sko-pv.dark .pt { color: rgba(255,255,255,0.45); }
-
-    /* Choosing a translation style: all choices visible, and the chosen one unfolds with a detailed explanation and example */
-    .sko-styles { display: flex; }
-    .sko-style { display: flex; gap: 12px;
-      background: rgba(255,255,255,0.06); transition: background 0.15s ease, border-color 0.15s ease; }
-    .sko-style:hover { background: rgba(255,255,255,0.1); }
-    .sko-style.on { background: rgba(139,111,214,0.16); }
-    .sko-radio { flex: none; position: relative; width: 18px; height: 18px; margin-top: 1px; box-sizing: border-box; border-radius: 50%;
-      border: 2px solid rgba(255,255,255,0.45); transition: border-color 0.15s ease; }
-    .sko-style.on .sko-radio::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: var(--sko-acc2); }
-    .sko-stxt { min-width: 0; }
-    .sko-ssub { margin-top: 2px; font-size: 12px; color: rgba(255,255,255,0.62); line-height: 1.45; }
-    /* Explanation and example of the chosen style: fixed in one spot. Four areas stacked in the same grid cell with only the chosen one visible */
-    /* Left: style list, right: explanation and example of the chosen style (stacked vertically in a narrow window) */
-    /* Today's usage */
-    .sko-ulist { display: flex; flex-direction: column; gap: 6px; }
-    .sko-dotst { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: currentColor; }
-    .sko-dotst.ok, .sko-stt.ok { color: #1ed760; }
-    .sko-dotst.warn, .sko-stt.warn { color: #ffb066; }
-    .sko-dotst.err, .sko-stt.err { color: #ff6b6b; }
-    .sko-dotst.off { color: rgba(255,255,255,0.35); }
-    .sko-stt { font-weight: 600; }
-    .sko-stt.off { color: rgba(255,255,255,0.5); }
-    .sko-urow { align-items: center; gap: 12px; }
-    .sko-tgs { display: flex; gap: 6px; flex: none; }
-    .sko-tg { border: 1px solid rgba(255,255,255,0.2); background: transparent; color: rgba(255,255,255,0.6); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
-    .sko-tg.on { background: rgba(255,255,255,0.14); color: #fff; border-color: rgba(255,255,255,0.4); }
-    .sko-tg.on::before { content: '✓ '; }
-    .sko-inline { margin: -2px 0 8px; }
-    .sko-inline .sko-card { border-color: rgba(255,255,255,0.22); }
-    .sko-edhead { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
-    .sko-erow.editing { border-color: rgba(255,255,255,0.35); }
-    .sko-adv { margin: 4px 0; }
-    .sko-adv[open] { display: flex; flex-direction: column; gap: 14px; }
-    .sko-adv > summary { cursor: pointer; font-size: 12.5px; color: rgba(255,255,255,0.7); padding: 4px 0; }
-    .sko-kline { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-    .sko-kst { font-size: 11.5px; padding: 2px 8px; border-radius: 10px; background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.7); }
-    .sko-kst.ok { background: rgba(30,215,96,0.14); color: #7ee2a2; }
-    .sko-kst.limit { background: rgba(255,176,102,0.16); color: #ffb066; }
-    .sko-kst.bad { background: rgba(255,107,107,0.16); color: #ff8a8a; }
-    .sko-stylecol { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-    .sko-stylewrap { display: grid; grid-template-columns: minmax(170px, 0.8fr) 1.4fr; gap: 10px; align-items: start; }
-    @media (max-width: 620px) { .sko-stylewrap { grid-template-columns: 1fr; } }
-    .sko-exfix { background: rgba(139,111,214,0.13); }
-    .sko-expane { grid-area: 1 / 1; visibility: hidden; font-size: 12.5px; line-height: 1.6; color: rgba(255,255,255,0.86); }
-    .sko-expane.on { visibility: visible; }
-    .sko-expane p { margin: 4px 0 0; }
-    .sko-exname { font-size: 14px; font-weight: 700; color: #fff; }
-    .sko-ex { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-    .sko-ex > .sko-exh { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--sko-acc2); }
-    .sko-exb { padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.22); white-space: pre-line; }
-    .sko-exb .en { display: block; font-size: 12px; color: rgba(255,255,255,0.55); }
-    .sko-exb .ko { display: block; margin-top: 3px; font-size: 13.5px; font-weight: 600; color: #fff; }
-
-    /* Saved lyrics */
-    .sko-stat { min-width: 0; background: rgba(255,255,255,0.06); }
-    .sko-stat b { font-variant-numeric: tabular-nums; }
-    .sko-search { box-sizing: border-box; }
-    .sko-lib { display: flex; flex-direction: column; }
-    .sko-lrow { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.06); transition: background 0.15s ease; }
-    .sko-lrow:hover { background: rgba(255,255,255,0.1); }
-    .sko-lopen { flex: 1; display: flex; align-items: center; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 10px; }
-    .sko-lcov { flex: none; background: rgba(255,255,255,0.1) center / cover no-repeat; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,0.4); font-size: 18px; }
-    .sko-ltxt { flex: 1; min-width: 0; }
-    .sko-lt { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sko-lt .now { border-radius: 8px; background: var(--sko-acc); }
-    .sko-la { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sko-lm { margin-top: 2px; font-size: 11.5px; color: rgba(255,255,255,0.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sko-lmore { align-self: center; }
-    .sko-lrow { position: relative; flex-wrap: wrap; }
-    .sko-lopen { min-width: 0; }
-    .sko-ldots { flex: none; width: 30px; padding: 0; text-align: center; }
-    .sko-lpop { flex-basis: 100%; display: flex; justify-content: flex-end; padding: 0 0 8px; }
-    .sko-lpop[hidden] { display: none; }
-    .sko-lhead { font-size: 12px; color: rgba(255,255,255,0.6); padding: 2px 2px 0; }
-    .sko-lm { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; white-space: normal; }
-    .sko-lm .ch { padding: 1px 7px; border-radius: 8px; background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.62); font-size: 11px; line-height: 1.5; }
-    .sko-lm .ch.eng.gem { background: rgba(86,156,255,0.18); color: #8dbbff; }
-    .sko-lm .ch.eng.oai { background: rgba(167,139,250,0.18); color: #bda8ff; }
-    .sko-lm .ch.eng.cla { background: rgba(255,160,92,0.18); color: #ffb27a; }
-    .sko-lm .ch.ed { background: rgba(255,214,102,0.18); color: #ffd666; }
-    .sko-sums { display: flex; }
-    .sko-sum { min-width: 0; background: rgba(255,255,255,0.06); color: inherit; font: inherit; text-align: left; cursor: pointer; }
-    .sko-sum b { display: block; font-variant-numeric: tabular-nums; }
-    .sko-sum.on { border-color: rgba(255,255,255,0.4); background: rgba(255,255,255,0.12); }
-    .sko-sum:hover { background: rgba(255,255,255,0.1); }
-    .sko-pair[hidden] { display: none; }
-    .sko-empty { padding: 22px 8px; text-align: center; font-size: 13px; color: rgba(255,255,255,0.6); line-height: 1.6; white-space: pre-line; }
-    .sko-col { display: flex; flex-direction: column; gap: 22px; }
-    .sko-col[hidden], .sko-sec[hidden] { display: none; }
-    .sko-dhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .sko-dhead .sko-grow { flex: 1; }
-    .sko-dtitle { font-weight: 700; line-height: 1.3; }
-    .sko-dsub { line-height: 1.5; }
-    .sko-pairs { display: flex; flex-direction: column; }
-    .sko-pair:nth-child(odd) { background: rgba(255,255,255,0.04); }
-    .sko-pair .o { line-height: 1.45; }
-    /* The translation is a button you can press to fix: a pencil mark appears on hover, and fixed lines get an "Edited" mark */
-    .sko-pair .kb { display: block; position: relative; border: 0; border-radius: 6px;
-      background: transparent; color: #fff; font: inherit; text-align: left; white-space: pre-wrap; transition: background 0.15s ease; }
-    .sko-pair .kb[hidden] { display: none; }
-    .sko-pair .kb:hover { background: rgba(255,255,255,0.09); }
-    .sko-pair .kb::after { content: ''; position: absolute; right: 9px; top: 50%; width: 14px; height: 14px; margin-top: -7px; background: currentColor; opacity: 0.3; transition: opacity 0.15s ease;
-      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z'/%3E%3C/svg%3E") center / contain no-repeat;
-      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z'/%3E%3C/svg%3E") center / contain no-repeat; }
-    .sko-pair .kb:hover::after, .sko-pair .kb:focus-visible::after { opacity: 0.6; }
-    .sko-fixes { margin: 12px 0 14px; padding: 12px 14px; border-radius: 12px; background: rgba(30,215,96,0.06); border: 1px solid rgba(30,215,96,0.25); display: flex; flex-direction: column; gap: 8px; }
-    .sko-fhead { display: flex; align-items: center; gap: 8px; }
-    .sko-fix { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.04); }
-    .sko-fix .sko-txt { flex: 1; min-width: 0; }
-    .sko-fix .o { font-size: 12px; color: rgba(255,255,255,0.55); line-height: 1.45; }
-    .sko-fix .fb, .sko-fix .fa { display: flex; gap: 8px; align-items: baseline; font-size: 13px; line-height: 1.5; margin-top: 2px; }
-    .sko-fix .fb { color: rgba(255,255,255,0.55); text-decoration: line-through; text-decoration-color: rgba(255,255,255,0.3); }
-    .sko-fix .fa { color: #fff; font-weight: 600; }
-    .sko-fix .tag { flex: none; font-size: 10.5px; font-weight: 700; text-decoration: none; display: inline-block; color: rgba(255,255,255,0.5); }
-    .sko-fix .fa .tag { color: #7ee2a2; }
-    .sko-fixlink[hidden] { display: none; }
-    .sko-pair.editing { background: rgba(139,111,214,0.14) !important; }
-    .sko-pedit { display: block; width: 100%; margin-top: 4px; box-sizing: border-box; resize: none; min-height: 38px; max-height: 160px; font-family: inherit; line-height: 1.5; flex: none; }
-    .sko-pact { display: flex; align-items: center; flex-wrap: wrap; }
-    .sko-pmsg.err { color: #ffb4a8; }
-    .sko-rt { margin-top: 8px; padding: 10px; border-radius: 8px; background: rgba(0,0,0,0.18); display: flex; flex-direction: column; gap: 8px; }
-    .sko-rtrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .sko-rtrow .sko-sel { padding: 5px 8px; font-size: 12.5px; }
-    .sko-rtout { display: flex; flex-direction: column; gap: 4px; }
-    .sko-rtout[hidden] { display: none; }
-    .sko-rtl { display: flex; gap: 8px; align-items: baseline; font-size: 13.5px; line-height: 1.5; }
-    .sko-rtl .tag { flex: none; min-width: 40px; font-size: 10.5px; font-weight: 700; color: rgba(255,255,255,0.5); }
-    .sko-rtl .tag.new { color: var(--sko-acc2); }
-    .sko-rtl .cur { color: rgba(255,255,255,0.6); }
-    .sko-rtl .ko { color: #fff; font-weight: 600; }
-    /* Base look: flat dark surface, green accent, underline tabs */
-    .sko-set { --sko-acc: #1ed760; --sko-acc2: #4be585; }
-    .sko-tabs { background: none; padding: 0; border-radius: 0; gap: 6px; }
-    .sko-tab { flex: none; padding: 8px 12px; border-radius: 999px; background: #2a2a2a; color: #cfcfcf; font-weight: 600; }
-    .sko-tab:hover { background: #333; color: #fff; }
-    .sko-tab[aria-selected="true"] { background: var(--sko-acc); color: #000; font-weight: 700; }
-    .sko-b.primary { color: #000; font-weight: 700; }
-    .sko-b.primary:hover { background: #3be477; }
-    .sko-b.primary.armed, .sko-b.primary.armed:hover { color: #fff; }
-    .sko-erow.drag .sko-grip { color: #000; }
-    .sko-b.sko-listbtn { background: #222; border-color: transparent; }
-    .sko-b.sko-listbtn:hover { background: #2a2a2a; }
-    /* Saved list */
-    .sko-stat { background: #232323; }
-    .sko-lib { gap: 0; }
-    .sko-lrow { background: none; border-radius: 0; }
-    .sko-lrow:hover { background: rgba(255,255,255,0.04); }
-    .sko-lcov { background-color: #2d2d2d; }
-    .sko-lt { display: flex; align-items: center; gap: 8px; }
-    .sko-lt .now { background: none; color: var(--sko-acc); padding: 0; margin: 0; vertical-align: 0; }
-    .sko-lt .now::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--sko-acc); vertical-align: 1px; }
-    .sko-lm .ch { padding: 1px 8px; border-radius: 99px; background: #2c2c2c; color: #bdbdbd; }
-    .sko-lm .ch.eng.gem { background: #16324a; color: #8ecbff; }
-    .sko-lm .ch.eng.oai { background: #3a2a4a; color: #d4b3ff; }
-    .sko-lm .ch.eng.cla { background: #4a3a1c; color: #ffd48a; }
-    .sko-lm .ch.ed { background: #3f3818; color: #ffd166; font-weight: 700; }
-    .sko-ldots { background: none; border: 0; color: #888; font-size: 18px; }
-    .sko-lhead { display: none; }
-    /* Saved list at a glance: title (bold) · artist · one-line info (lines · engine · edits), date on the right */
-    .sko-lt { color: #fff; }
-    .sko-lm { display: block; margin-top: 3px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sko-lm .ch, .sko-lm .ch.eng.gem, .sko-lm .ch.eng.oai, .sko-lm .ch.eng.cla, .sko-lm .ch.ed { display: inline; padding: 0; background: none; border-radius: 0; font-size: 12px; line-height: inherit; color: #8f8f8f; }
-    .sko-lm .ch + .ch::before { content: '·'; margin: 0 6px; color: #5c5c5c; font-weight: 400; }
-    .sko-lm .ch.eng.gem { color: #8ecbff; }
-    .sko-lm .ch.eng.oai { color: #d4b3ff; }
-    .sko-lm .ch.eng.cla { color: #ffd48a; }
-    .sko-lm .ch.ed { color: #ffd166; font-weight: 700; }
-    .sko-ldate { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .sko-ldots { width: 34px; height: 34px; border-radius: 50%; }
-    .sko-ldots:hover { background: #2a2a2a; color: #fff; }
-    .sko-ldel { flex: none; align-self: center; background: none; border: 1px solid #3a3a3a; color: #b3b3b3; }
-    .sko-ldel:hover { border-color: #5a5a5a; color: #fff; background: #2a2a2a; }
-    .sko-ldel.armed, .sko-ldel.armed:hover { border-color: transparent; color: #fff; }
-    .sko-lm .ch.sty { color: #b9b9b9; }
-    .sko-stat { align-items: baseline; gap: 8px; }
-    /* Song detail */
-    .sko-dhead { gap: 8px; }
-    .sko-back { background: none; border: 0; font: inherit; cursor: pointer; }
-    .sko-back:hover { color: #fff; }
-    .sko-dtop { display: flex; align-items: center; }
-    .sko-dcov { width: 52px; height: 52px; flex: none; border-radius: 6px; background: #2d2d2d center / cover no-repeat; display: flex; align-items: center; justify-content: center; color: #777; font-size: 20px; }
-    .sko-dtop .sko-ttl { flex: 1; min-width: 0; }
-    .sko-dtitle { font-size: 17px; }
-    .sko-sums { gap: 8px; }
-    .sko-sum { background: #222; border: 0; }
-    .sko-sum.on { background: #222; }
-    .sko-sum[data-f="edited"] b { color: #ffd166; }
-    .sko-sum[data-f="fixed"] b { color: #8ecbff; }
-    .sko-pairs { gap: 0; }
-    .sko-pair { display: flex; gap: 10px; align-items: flex-start; border-radius: 0; background: none !important; }
-    .sko-pair .n { width: 22px; flex: none; color: #6d6d6d; font-size: 12px; padding-top: 3px; text-align: right; }
-    .sko-pair .bd { flex: 1; min-width: 0; }
-    .sko-pair .o { font-size: 12.5px; color: #8a8a8a; }
-    .sko-pair .kb { width: 100%; margin: 2px 0 0; padding: 0; font-size: 15.5px; font-weight: 700; line-height: 1.35; cursor: default; }
-    .sko-pair .kb:hover { background: none; }
-    .sko-pair .kb::after { display: none; }
-    .sko-pair .pe { width: 30px; height: 30px; flex: none; border: 0; border-radius: 8px; background: #262626; color: #bbb; font-size: 14px; cursor: pointer; padding: 0; }
-    .sko-pair .pe:hover { background: #333; color: #fff; }
-    /* On lines fixed by hand only the translation text is yellow, on review-fixed lines only the translation text is blue (background and border are the same as other lines) */
-    .sko-pair.edited .kb { color: #ffd166; }
-    .sko-pair.fixed .kb { color: #8ecbff; }
-    .sko-pair.edited .pe { color: #ffd166; }
-    .sko-pair.fixed .pe { color: #8ecbff; }
-    /* 'Before fix / before review' translation inside the edit field: plain text without strikethrough */
-    .sko-before { display: flex; gap: 8px; align-items: baseline; margin-top: 8px; font-size: 13px; line-height: 1.45; color: #c8c8c8; }
-    .sko-before .tag { flex: none; font-size: 11.5px; font-weight: 700; color: #9a9a9a; }
-    .sko-before.fx .tag { color: #8ecbff; }
-    .sko-before.ed .tag { color: #ffd166; }
-    .sko-pair.editing { background: #202020 !important; }
-    /* Line being fixed: original clear, key guide below the input, buttons Save·Cancel (left) / Restore·Re-translate (right) */
-    .sko-pair { cursor: text; }
-    .sko-pair:hover:not(.editing) { background: #202020 !important; }
-    .sko-pair.editing .o { color: #cfcfcf; font-size: 13px; }
-    .sko-pair.editing .bd > .sko-pmsg { margin: 6px 0 0; font-size: 11.5px; color: #8f8f8f; }
-    .sko-pair.editing .bd > .sko-pmsg.err { color: #ffb4a8; }
-    .sko-pair.editing .sko-pact { margin-top: 10px; gap: 8px; }
-    .sko-pair .st { display: none; font-size: 11.5px; font-weight: 700; margin-top: 5px; }
-    .sko-pair .st::before { content: '● '; }
-    /* Fixed lines / review-changed lines are distinguished only by color (left line, background, ✎ button) */
-    .sko-pair .sko-fix { margin-top: 6px; background: #12181f; border-radius: 8px; padding: 6px 10px; font-size: 12.5px; display: flex; gap: 8px; align-items: center; color: #8a8a8a; }
-    .sko-pair .sko-fix s { color: #7d7d7d; flex: 1; min-width: 0; }
-    .sko-pair.editing .pe { display: none; }
-    .sko-fixes { background: none; border: 0; padding: 0; margin: 0 0 6px; }
-    .sko-fixes .sko-hint { display: none; }
-    .sko-pedit { background: #121212; padding: 9px 10px; font-size: 15.5px; font-weight: 700; }
-    .sko-rt { background: none; padding: 4px 0 0; }
-    .sko-rtl { background: #141414; border-radius: 8px; padding: 9px 10px; flex-direction: column; gap: 2px; }
-    .sko-rtl .tag { min-width: 0; font-weight: 400; font-size: 11px; color: #808080; }
-    .sko-rtout { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .sko-rtout .sko-pact { grid-column: 1 / -1; margin-top: 0; }
-    .sko-rtout .sko-rtl:nth-of-type(2) { box-shadow: inset 0 0 0 1.5px var(--sko-acc); }
-    .sko-rtl .tag.new { color: var(--sko-acc2); }
-    /* v2.15 layout */
-    .sko-sec > h4 { color: #e6e6e6; font-size: 14.5px; }
-    .sko-seg { background: #262626; }
-    .sko-seg button.on { color: #000; font-weight: 700; }
-    .sko-group { display: flex; flex-direction: column; gap: 0; padding: 4px 14px; border-radius: 12px; background: #222; }
-    .sko-group > .sko-row { background: none; border-radius: 0; padding: 13px 0; border-bottom: 1px solid #2e2e2e; }
-    .sko-group > .sko-row:last-child, .sko-group > .sko-row:last-of-type { border-bottom: 0; }
-    .sko-group > .sko-sec.sko-inline { margin: 0 0 10px; }
-    .sko-fold { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, visibility 0s linear 0.28s; }
-    .sko-fold.open { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition-delay: 0s; }
-    .sko-fold-in { min-height: 0; overflow: hidden; }
-    .sko-fold .sko-row { background: none; border-radius: 0; padding: 13px 0 13px 18px; border-bottom: 1px solid #2e2e2e; }
-    .sko-fold .sko-row:last-child { border-bottom: 0; }
-    .sko-elist.sko-group { padding: 4px 12px; }
-    .sko-erow .sko-sub { margin-top: 3px; }
-    .sko-erow.editing { border-color: transparent; }
-    .sko-inline .sko-card { background: #1b1b1b; border: 1px solid #333; gap: 14px; }
-    .sko-eduse { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: #262626; font-size: 12.5px; color: #cfcfcf; line-height: 1.55; }
-    .sko-eduse .sko-uh { font-weight: 700; color: #fff; font-size: 13px; margin-bottom: 2px; }
-    .sko-eduse .warn { color: #ffb066; }
-    .sko-eduse .sko-kline { margin-top: 4px; }
-    .sko-adv > summary { color: #8ecbff; }
-    .sko-edel { border: 0; background: #2a2a2a; color: #ff8a80; }
-    .sko-grow { flex: 1; }
-    /* Translation method */
-    .sko-style { background: #222; }
-    .sko-style.on { background: rgba(30,215,96,0.1); }
-    .sko-style.on .sko-radio { border-color: var(--sko-acc); }
-    .sko-style.on .sko-radio::after { background: var(--sko-acc); }
-    .sko-def { font-weight: 400; color: #9a9a9a; font-size: 12.5px; }
-    .sko-exfix { background: #222; }
-    .sko-exfix > .sko-exh { font-size: 12px; color: #9a9a9a; margin-bottom: 6px; }
-    .sko-exstack { display: grid; }
-    .sko-expane { display: flex; flex-direction: column; gap: 8px; }
-    .sko-exb { background: none; padding: 0; }
-    .sko-exb .en { font-size: 13.5px; color: #cfcfcf; }
-    .sko-exb .ko { display: block; font-size: 14.5px; font-weight: 700; color: #fff; margin-top: 2px; }
-    .sko-modes { border-top: 0; }
-    /* Display */
-    /* Save */
-    .sko-delrow .sko-name { color: #ff8a80; }
-    .sko-delrow .sko-b { border: 0; background: #2a2a2a; color: #ff8a80; }
-    .sko-delrow .sko-b.armed { background: #c0392b; color: #fff; }
-    /* Current song below */
-    .sko-now { background: #222; }
-    .sko-nowb { flex-direction: row; gap: 8px; }
-    .sko-nowb .sko-b.danger { border: 0; background: #2a2a2a; color: #ff8a80; }
-    .sko-now .sko-meta { font-size: 12.5px; color: rgba(255,255,255,0.6); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    .sko-now .sko-meta .sko-a, .sko-now .sko-meta .sko-st { display: inline; font-size: inherit; margin: 0; white-space: normal; }
-    .sko-now .sko-meta .sko-a:not(:empty) + .sko-st:not(:empty)::before { content: ' · '; }
-    /* ── 1.3.0: simpler layout (same colors) ── */
-    .sko-h4row { display: flex; align-items: baseline; gap: 10px; }
-    .sko-h4row > h4 { margin: 0; flex: 1; min-width: 0; font-size: 14.5px; color: #e6e6e6; }
-    .sko-h4r { flex: none; font-size: 12px; color: rgba(255,255,255,0.5); }
-    .sko-erow { cursor: pointer; }
-    .sko-echev { flex: none; border: 0; background: none; font-size: 12.5px; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap; }
-    .sko-echev:hover { color: #fff; text-decoration: underline; }
-    .sko-ctl.sko-addrow { justify-content: flex-start; gap: 18px; }
-    .sko-link.sko-addeng { font-size: 13.5px; color: #fff; }
-    .sko-link.sko-addeng[disabled] { opacity: 0.4; cursor: default; text-decoration: none; }
-    /* Translation style: one segmented control, a description line and an example line under it */
-    .sko-styles { flex-direction: row; gap: 2px; padding: 3px; border-radius: 10px; background: #262626; }
-    .sko-style, .sko-style.on { flex: 1; justify-content: center; align-items: center; padding: 8px 6px; border: 0; border-radius: 8px; background: transparent; text-align: center; cursor: pointer; }
-    .sko-style:hover { background: rgba(255,255,255,0.08); }
-    .sko-style.on, .sko-style.on:hover { background: var(--sko-acc); cursor: default; }
-    .sko-style.on .sko-sname { color: #000; }
-    .sko-style .sko-radio, .sko-style .sko-ssub, .sko-style .sko-def { display: none; }
-    .sko-style .sko-stxt { flex: none; }
-    .sko-style .sko-sname { font-weight: 700; }
-    /* Description + example in one card under the style buttons */
-    .sko-stydesc { margin-bottom: -8px; padding: 12px 14px 8px; border-radius: 12px 12px 0 0; background: #222; font-size: 13.5px; line-height: 1.5; color: #ececec; }
-    .sko-exfix { background: #222; }
-    .sko-exfix > .sko-exh { display: none; }
-    .sko-expane { padding-top: 10px; border-top: 1px solid #2e2e2e; }
-    .sko-expane .sko-exb ~ .sko-exb { display: none; }
-    .sko-exb { display: block; }
-    .sko-exb .en { display: block; font-size: 12.5px; color: rgba(255,255,255,0.55); }
-    .sko-exb .ko { display: block; margin: 3px 0 0; font-size: 15px; font-weight: 700; color: #fff; }
-    /* Tab row: only the translation language */
-    .sko-uirow .sko-sel { flex: none; font-weight: 700; }
-    /* Display tab: one preview with a dark/light switch, buttons of one width right-aligned, group titles, no row descriptions */
-    .sko-prev { display: block; position: relative; }
-    .sko-pv[hidden] { display: none; }
-    .sko-pvsw { position: absolute; right: 10px; top: 10px; z-index: 1; display: flex; gap: 2px; padding: 2px; border-radius: 14px; background: rgba(0,0,0,0.35); }
-    .sko-pvsw button { border: 0; background: none; color: rgba(255,255,255,0.7); font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 12px; cursor: pointer; }
-    .sko-pvsw button.on { background: rgba(255,255,255,0.22); color: #fff; }
-    .sko-pv { padding: 16px 18px 14px; min-height: 104px; }
-    .sko-seg { grid-auto-columns: 84px; }
-    .sko-row.sko-uirow .sko-sel { width: 262px; }
-    .sko-gsec { display: flex; flex-direction: column; gap: 8px; }
-    .sko-gh { font-size: 13px; font-weight: 700; color: #9a9a9a; padding: 0 2px; }
-    .sko-footr { justify-content: flex-end; }
-    .sko-footr .sko-link { color: #9a9a9a; }
-    /* Style demo: the same two lines in the three styles, the chosen one lit */
-    .sko-demo { display: flex; flex-direction: column; gap: 8px; }
-    .sko-dsrc { font-size: 22px; font-weight: 800; line-height: 1.35; color: #fff; }
-    .sko-dt { min-width: 0; font-size: 17px; font-weight: 600; line-height: 1.5; color: rgba(255,255,255,0.7); }
-    /* Translation style: easier to read (no leftover focus ring after a click, brighter text, clearer order: description > original > translation) */
-    .sko-style:focus:not(:focus-visible) { outline: none; }
-    .sko-style { color: rgba(255,255,255,0.88); }
-    .sko-style .sko-sname { font-size: 14.5px; }
-    .sko-stydesc { font-size: 14.5px; font-weight: 600; color: #fff; line-height: 1.55; padding: 14px 16px 10px; }
-    .sko-exfix { padding: 16px 16px 16px; border-radius: 12px; }
-    .sko-expane { padding-top: 12px; }
-    .sko-exb .en { font-size: 13px; color: rgba(255,255,255,0.72); }
-    .sko-exb .ko { font-size: 16.5px; margin-top: 4px; }
-    .sko-stynote { font-size: 12.5px; color: rgba(255,255,255,0.78); }
-    /* Model picker: a select box; "Type a model name…" turns it into a text box with a ▽ back to the list */
-    .sko-mpick { flex: 1; min-width: 0; display: flex; }
-    .sko-mpick [hidden] { display: none; }
-    .sko-cwrap { position: relative; flex: 1; }
-    .sko-cwrap > .sko-in { width: 100%; box-sizing: border-box; padding-right: 40px; }
-    .sko-cchev { position: absolute; right: 6px; top: 50%; width: 30px; height: 30px; margin-top: -15px; padding: 5px; border: 0; border-radius: 6px; background: none; color: rgba(255,255,255,0.6); cursor: pointer; }
-    .sko-cchev:hover { color: #fff; }
-    .sko-cchev svg { display: block; width: 100%; height: 100%; }
-    /* DeepL relay notice card */
-    .sko-agree { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 1.45; color: rgba(255,255,255,0.88); cursor: pointer; }
-    .sko-agree input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--sko-acc); cursor: pointer; }
-    .sko-link.sko-relaylink { align-self: flex-start; }
-    .sko-link.sko-relaylink[hidden], .sko-edwin-b .sko-fl[hidden] { display: none; }
-    .sko-notice { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: rgba(255,176,102,0.08); border: 1px solid rgba(255,176,102,0.3); }
-    .sko-notice .sko-nt { font-size: 13px; font-weight: 700; color: #ffd2a6; }
-    .sko-notice .sko-ns { font-size: 12.5px; line-height: 1.55; color: rgba(255,255,255,0.78); }
-    .sko-notice .sko-nrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; margin-top: 2px; }
-    /* Long words without spaces break at the edge (song detail, retranslation result, edit window) and the settings body never scrolls sideways */
-    .sko-panes { overflow-x: hidden; }
-    .sko-pair .o, .sko-pair .kb, .sko-pair .kt, .sko-rtl, .sko-before, .sko-dtitle, .sko-dsub, .sko-stydesc, .sko-exb, .sko-hint { overflow-wrap: anywhere; }
-    /* Translation language pill (tab row): the whole pill opens the list */
-    .sko-lval, .sko-lchev { display: none; }
-    .sko-tlang .sko-lmini { position: relative; gap: 8px; padding: 0 12px 0 14px; }
-    .sko-tlang .sko-lmini .sko-sel { position: absolute; inset: 0; opacity: 0; padding: 0; }
-    .sko-tlang .sko-lval { display: inline; font-size: 13px; font-weight: 700; color: #fff; white-space: nowrap; }
-    .sko-tlang .sko-lchev { display: inline-block; width: 7px; height: 7px; margin: -3px 0 0 2px; border-right: 1.8px solid rgba(255,255,255,0.6); border-bottom: 1.8px solid rgba(255,255,255,0.6); transform: rotate(45deg); }
-    .sko-tlang .sko-lmini:hover .sko-lchev { border-color: #fff; }
-    .sko-tlang .sko-lmini:focus-within { outline: 2px solid var(--sko-acc2); outline-offset: 2px; }
-    /* Saved lyrics: stats cards · search + ⋯ · list */
-    .sko-srow { display: flex; gap: 8px; align-items: center; }
-    .sko-srow .sko-search { flex: 1; width: auto; }
-    .sko-srow .sko-mwrap { margin-left: auto; }
-    .sko-lt .now { font-size: 0; }
-    .sko-lopen .sko-ldate { align-self: center; margin-top: 0; }
-    .sko-lt .now::before { margin-right: 0; }
-    .sko-mwrap { position: relative; flex: none; }
-    .sko-more { width: 36px; height: 36px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: #222; color: #ddd; font-size: 17px; font-weight: 700; line-height: 1; cursor: pointer; padding: 0; }
-    .sko-more:hover, .sko-more[aria-expanded="true"] { background: #2e2e2e; color: #fff; }
-    .sko-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; width: max-content; max-width: 300px; padding: 5px; border-radius: 12px; background: #282828; border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 10px 28px rgba(0,0,0,0.5); display: flex; flex-direction: column; }
-    .sko-menu.up { top: auto; bottom: calc(100% + 6px); }
-    .sko-menu[hidden] { display: none; }
-    .sko-mi { display: flex; align-items: center; gap: 9px; text-align: left; padding: 6px 10px; min-height: 30px; box-sizing: border-box; border: 0; border-radius: 8px; background: none; color: #fff; font-size: 13px; font-weight: 400; cursor: pointer; white-space: nowrap; }
-    .sko-mi:hover { background: rgba(255,255,255,0.1); }
-    .sko-mi.danger { color: #ff8a80; }
-    .sko-mi.danger:hover { background: rgba(255,90,80,0.14); }
-    /* A delete item sits apart from the others, under a thin line */
-    .sko-mi.danger:not(:first-child) { position: relative; margin-top: 9px; }
-    .sko-mi.armed { white-space: normal; }
-    .sko-mi.danger:not(:first-child)::before { content: ''; position: absolute; left: 4px; right: 4px; top: -5px; height: 1px; background: rgba(255,255,255,0.14); }
-    .sko-mi.armed, .sko-mi.armed:hover { background: #c0392b; color: #fff; }
-    .sko-mi:disabled:hover { background: none; }
-    .sko-mi[disabled] { opacity: 0.4; cursor: default; background: none; }
-    /* Song detail: ‹ title ⋯ · chips · lines */
-    .sko-dtop .sko-back { flex: none; font-size: 26px; line-height: 1; padding: 0 2px 2px 0; color: #ddd; }
-    .sko-dsub { font-size: 12.5px; color: rgba(255,255,255,0.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sko-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .sko-sums { flex-wrap: wrap; }
-    .sko-sum, .sko-sum.on { flex: none; display: inline-flex; align-items: baseline; gap: 6px; border-radius: 999px; background: #262626; box-shadow: none; }
-    .sko-sum:hover { background: #2e2e2e; }
-    .sko-sum[hidden] { display: none; }
-    .sko-sum b { order: 1; font-size: 12.5px; line-height: 1.4; }
-    .sko-sum span { font-size: 12.5px; }
-    .sko-sum[data-f="edited"] span::before { content: '● '; color: #ffd166; }
-    .sko-sum[data-f="fixed"] span::before { content: '● '; color: #8ecbff; }
-    .sko-sum.on, .sko-sum.on:hover { background: #e9e9e9; }
-    .sko-b.sko-chiplink { background: none; border: 0; padding: 0; color: rgba(255,255,255,0.8); font-size: 12.5px; }
-    .sko-b.sko-chiplink:hover { background: none; color: #fff; text-decoration: underline; }
-    .sko-b.sko-chiplink.armed, .sko-b.sko-chiplink.armed:hover { background: none; color: #ff8a80; }
-    .sko-pair .pe { display: none; }
-    .sko-plinks { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-    .sko-plinks .sko-link, .sko-rtrow .sko-link { color: rgba(255,255,255,0.75); font-size: 12.5px; }
-    .sko-plinks .sko-link:hover, .sko-rtrow .sko-link:hover { color: #fff; }
-    .sko-rtrow { display: flex; align-items: center; gap: 8px; }
-    .sko-rtpick { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
-    .sko-rtpick[hidden] { display: none; }
-    /* Current song below: short status, one button and ⋯ */
-    .sko-now .sko-fixlink { margin: 0 0 0 8px; color: rgba(255,255,255,0.85); font-size: inherit; }
-    .sko-now .sko-fixlink[hidden] { display: none; }
-    .sko-nowb { align-items: center; }
-    /* ── Language selection (top of the settings window): display language and translation language side by side ── */
-    .sko-langbar { flex-direction: column; gap: 5px; flex: none; }
-    .sko-langrow { display: flex; flex-wrap: wrap; gap: 8px; }
-    .sko-lcell { flex: 1 1 210px; display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 14px; border-radius: 10px; background: #222; cursor: pointer; }
-    .sko-lcap { flex: none; font-size: 12.5px; color: #a8a8a8; white-space: nowrap; }
-    .sko-lcell .sko-sel { flex: 1; font-weight: 700; border-color: transparent; background: #2c2c2c; cursor: pointer; }
-    .sko-lcell .sko-sel:hover { background: #343434; }
-    .sko-tabrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; flex: none; }
-    .sko-tabrow .sko-tabs { flex: 0 1 auto; flex-wrap: wrap; }
-    .sko-tlang { display: flex; gap: 6px; margin-left: auto; }
-    .sko-lmini { display: inline-flex; align-items: center; height: 34px; border-radius: 999px; background: #2a2a2a; cursor: pointer; }
-    .sko-lmini:hover { background: #333; }
-    .sko-lmini .sko-sel { border: 0; background: transparent; font-weight: 700; cursor: pointer; }
-    .sko-lnote { font-size: 11.5px; color: rgba(255,255,255,0.5); padding: 0 4px; line-height: 1.4; }
-    /* Language notice: appears at the top only on first install or when the Spotify language changes (closed with ✕) */
-    .sko-nfold { display: grid; flex: none; transition: grid-template-rows 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, margin-bottom 0.28s ease; }
-    .sko-nfold.gone { grid-template-rows: 0fr; opacity: 0; margin-bottom: -14px; }
-    .sko-langnote { display: flex; flex-direction: column; border-radius: 12px; background: rgba(30,215,96,0.09); }
-    .sko-ln-h { display: flex; align-items: center; gap: 8px; }
-    .sko-ln-t { flex: 1; min-width: 0; }
-    .sko-ln-s { font-size: 12.5px; color: rgba(255,255,255,0.7); line-height: 1.45; margin-top: -4px; }
-    .sko-langnote .sko-lcell { background: rgba(0,0,0,0.28); }
-    .sko-langnote.slim { padding: 6px 6px 6px 14px; gap: 6px; background: #222; border: 0; }
-    .sko-langnote.slim .sko-ln-t { font-size: 13px; font-weight: 500; color: rgba(255,255,255,0.8); }
-    .sko-langnote.slim .sko-lcell { background: #2a2a2a; }
-    .sko-langnote.slim > [hidden] { display: none; }
-    .sko-lnchg { flex: none; font-size: 13px; font-weight: 700; text-decoration: underline; }
-    .sko-lnchg[hidden] { display: none; }
-    /* First step when no engine is on */
-    .sko-empty1[hidden] { display: none; }
-    .sko-empty1 { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; margin-bottom: 4px; border-radius: 12px; background: #222; }
-    .sko-e1t { font-size: 15px; font-weight: 800; color: #fff; }
-    .sko-e1s { font-size: 12.5px; color: rgba(255,255,255,0.65); line-height: 1.45; }
-    .sko-e1b { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
-    /* ── Engine add/edit window: a small window that floats above the settings window ── */
-    .sko-set { position: relative; padding-top: 14px; }
-    .sko-edback { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 6px; box-sizing: border-box; background: rgba(0,0,0,0.66); border-radius: 12px; }
-    .sko-edback[hidden] { display: none; }
-    .sko-edwin { display: flex; flex-direction: column; width: min(100%, 500px); max-height: 100%; box-sizing: border-box; border-radius: 14px; background: #1b1b1b; border: 1px solid #353535; box-shadow: 0 20px 56px rgba(0,0,0,0.6); overflow: hidden; }
-    .sko-edwin-h { display: flex; align-items: center; gap: 10px; padding: 14px 14px 12px 18px; border-bottom: 1px solid #2c2c2c; flex: none; }
-    .sko-edwin-t { flex: 1; min-width: 0; font-size: 15.5px; font-weight: 700; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .sko-edx { flex: none; width: 30px; border: 0; border-radius: 50%; background: transparent; color: rgba(255,255,255,0.7); font-size: 14px; line-height: 30px; padding: 0; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
-    .sko-edx:hover { background: rgba(255,255,255,0.12); color: #fff; }
-    .sko-edwin-b { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 16px 18px; }
-    .sko-edwin-f { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-top: 1px solid #2c2c2c; background: #161616; flex: none; }
-    .sko-edwin-f .sko-edel { padding: 8px 2px; border: 0; background: none; color: #ff8a80; font-weight: 600; }
-    .sko-edwin-f .sko-edel:hover { background: none; text-decoration: underline; }
-    .sko-edwin-f .sko-edel.armed, .sko-edwin-f .sko-edel.armed:hover { padding: 8px 12px; background: #c0392b; color: #fff; text-decoration: none; }
-    /* API key + Test connection on one line; the test result shows under it */
-    .sko-keyline { display: flex; gap: 8px; align-items: stretch; }
-    .sko-keyline > .sko-keyrow { flex: 1; min-width: 0; }
-    .sko-keyline > .sko-testbtn { flex: none; white-space: nowrap; }
-    .sko-fl > .sko-hint:empty { display: none; }
-    .sko-fl > .sko-tnote { min-height: 1.5em; }
-    .sko-testbox { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: #222; }
-    /* 1.3.6 edit window: name in the title (✎), eye icon in the key field, links in the label rows, usage as one gray line, test in the bottom row */
-    .sko-trow { display: flex; align-items: center; gap: 6px; }
-    .sko-trow .sko-tn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    .sko-trow .sko-tn[hidden], .sko-pen[hidden], .sko-tname[hidden] { display: none; }
-    .sko-trow .sko-tn { cursor: text; padding: 3px 8px; margin-left: -8px; border-radius: 6px; }
-    .sko-pen { flex: none; width: 26px; height: 26px; padding: 5px; border: 0; border-radius: 6px; background: none; color: rgba(255,255,255,0.55); cursor: pointer; }
-    .sko-pen:hover { background: rgba(255,255,255,0.1); color: #fff; }
-    .sko-pen svg { display: block; width: 100%; height: 100%; }
-    .sko-tname { max-width: 320px; }
-    .sko-ctl.sko-keyrow { position: relative; }
-    .sko-keyrow > .sko-key { padding-right: 42px; }
-    .sko-keyeye { position: absolute; right: 6px; top: 50%; height: 30px; margin-top: -15px; padding: 5px; border: 0; border-radius: 6px; background: none; color: rgba(255,255,255,0.55); cursor: pointer; }
-    .sko-keyeye:hover, .sko-keyeye[aria-pressed="true"] { color: #fff; }
-    .sko-keyeye svg { display: block; height: 100%; }
-    .sko-link.sko-mload { color: rgba(255,255,255,0.8); }
-    .sko-link.sko-mload[disabled] { opacity: 0.5; cursor: default; text-decoration: none; }
-    .sko-eduse1 { cursor: default; }
-    .sko-eduse1 .warn { color: #ffb066; }
-    .sko-link.sko-testlink { flex: none; }
-    .sko-link.sko-testlink[disabled] { opacity: 0.5; cursor: default; text-decoration: none; }
-    .sko-edwin-f .sko-tnote { flex: 0 1 auto; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
-    .sko-testbox .sko-hint { flex: 1; min-width: 0; margin: 0; }
-    .sko-testbox .sko-b { flex: none; }
-    .sko-edwin .sko-eduse { background: #222; }
-    .sko-edback:not([hidden]) { animation: sko-fade 0.18s ease; }
-    .sko-edback:not([hidden]):not(.sko-redraw) > .sko-edwin { animation: sko-pop 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
-    @keyframes sko-pop { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
-    /* Motion only where truly needed, short and smooth: tab switching, edit window, opening song detail */
-    .sko-pane:not([hidden]), .sko-sec.sko-inline:not([hidden]), .sko-col:not([hidden]) > .sko-sec, .sko-dtop { animation: sko-fade 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
-    .sko-sec.sko-inline:not([hidden]) > .sko-card { animation: sko-drop 0.26s cubic-bezier(0.22, 1, 0.36, 1); }
-    .sko-sec.sko-inline:not([hidden]).sko-redraw, .sko-sec.sko-inline:not([hidden]).sko-redraw > .sko-card { animation: none; }
+    /* ═══ Settings panel (1.29.0, DESIGN.md v2): one layer of rules on the --ds-* tokens ═══ */
+    .sko-set, .sko-set * { box-sizing: border-box; }
+    .sko-set [hidden], .sko-log [hidden] { display: none !important; }
+    .sko-set { position: fixed; right: 8px; z-index: 9999; width: min(340px, calc(100vw - 16px)); min-height: 0; display: flex; flex-direction: column; overflow: hidden; overflow: clip;
+      border-radius: var(--ds-r-lg); background: var(--ds-bg); color: var(--ds-t1); font-size: var(--ds-fs-md); font-weight: 400; line-height: 1.45; word-break: keep-all; color-scheme: dark; text-align: left;
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.06), 0 12px 32px rgba(0,0,0,0.5); animation: sko-panel 0.26s var(--ds-ease); }
+    @keyframes sko-panel { from { opacity: 0; transform: translateX(16px); } }
     @keyframes sko-fade { from { opacity: 0; } }
-    @keyframes sko-drop { from { opacity: 0; transform: translateY(-6px); } }
-    .sko-exb .ko { transition: opacity 0.2s ease; }
-    @media (prefers-reduced-motion: reduce) { .sko-set *, .sko-set { animation: none !important; transition: none !important; } }
-    /* Fewer greens (1.17.11): green only for main buttons, on states (tabs, switches), status dots and the playing line. Boxes (inputs, selects, edit boxes) share one border colour and one dark background */
-    .sko-set, .sko-edback { --sko-line: rgba(255,255,255,0.5); --sko-field: #121212; }
-    .sko-in, .sko-sel { background: var(--sko-field); border: 1.5px solid var(--sko-line); }
-    .sko-in:focus, .sko-sel:focus { border-color: var(--sko-line); outline: none; }
-    .sko-pedit { background: var(--sko-field); }
-    .sko-tname { background: var(--sko-field); }
-    .sko-set :focus-visible, .sko-sw input:focus-visible + span { outline-color: #fff; outline-width: 2px; outline-offset: 2px; } /* Keyboard focus ring: plain white, 2px, clearly visible */
-    .sko-link { color: rgba(255,255,255,0.78); }
-    .sko-tlang .sko-lmini:focus-within { outline: none; }
-    .sko-beta { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.7); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; vertical-align: 1px; }
-    .sko-trow .sko-tname.sko-in { background: transparent; border: 0; outline: none; border-radius: 6px; padding: 3px 8px; margin-left: -8px; font: inherit; }
-    .sko-sel.sko-pick { background: #353535; border: 1.5px solid transparent; }
-    .sko-sel.sko-pick:hover { background: #3f3f3f; }
-    .sko-sel.sko-pick:focus { border-color: transparent; } /* Mouse: no border */
-    .sko-sel.sko-pick:focus-visible { outline: none; }
-    .sko-set.sko-kbd .sko-sel.sko-pick:focus-visible { outline: 2px solid #fff; outline-offset: 2px; } /* Keyboard: a clear white ring */
-    /* Footer bar (1.17.23): no borders. Gray pill buttons; the main action (Translate, nothing saved yet) is green */
-    .sko-nowb .sko-b { border: 0; border-radius: 999px; background: #353535; padding: 9px 18px; font-size: 13.5px; font-weight: 700; }
-    .sko-nowb .sko-b:hover:not(:disabled) { background: #3f3f3f; }
-    .sko-nowb .sko-b.main { background: #1ed760; color: #000; }
-    .sko-nowb .sko-b.main:hover:not(:disabled) { background: #3be477; }
-    .sko-nowb .sko-b:disabled { opacity: 0.5; cursor: default; }
-    .sko-nowb .sko-more { border: 0; border-radius: 50%; background: transparent; color: #cfcfcf; }
-    .sko-nowb .sko-more:hover, .sko-nowb .sko-more[aria-expanded="true"] { background: #2e2e2e; color: #fff; }
-    /* Engine tab (1.17.28): handle · number · two lines · switch · ›, same card look as the other tabs */
-    .sko-edesc { margin: -4px 0 10px; }
-    .sko-elist .sko-num { display: none; } /* No order numbers: the position shows the order */
-    .sko-elist .sko-grip svg { width: 16px; height: 16px; }
-    .sko-elist .sko-erow { gap: 12px; } /* Same row height as the other tabs */
-    .sko-elist .sko-grip { width: 16px; height: 32px; margin-right: -4px; background: transparent; color: #6f6f6f; border-radius: 6px; }
-    .sko-elist .sko-grip:hover, .sko-elist .sko-grip:focus-visible { background: transparent; color: #fff; }
-    .sko-elist .sko-name { font-size: 14.5px; }
-    .sko-erow.off .sko-txt, .sko-erow.off .sko-num { opacity: 0.55; }
-    .sko-erow.off .sko-name { opacity: 1; }
-    .sko-elist .sko-name .sko-mdl { font-family: inherit; font-size: 11.5px; line-height: 1.5; color: #cfcfcf; background: #333; border-radius: 999px; padding: 1px 9px; }
-    .sko-echev.sko-edbtn { padding: 4px 0 4px 2px; color: #777; }
-    .sko-echev.sko-edbtn svg { display: block; width: 16px; height: 16px; }
-    .sko-echev.sko-edbtn:hover { color: #fff; text-decoration: none; }
-    .sko-addcard { margin-top: 10px; }
- .sko-addeng2 b { display: block; } .sko-addeng2 small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; color: #a7a7a7; }
-    .sko-addeng2 { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 12px 16px; border: 0; border-radius: 12px; background: #222; color: #e6e6e6; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; text-align: left; }
-    .sko-addeng2:hover:not(:disabled) { background: #2a2a2a; color: #fff; }
-    .sko-addeng2:disabled { opacity: 0.4; cursor: default; }
-    .sko-addeng2 svg { width: 16px; height: 16px; color: #777; flex: none; }
-    /* Engine edit window (1.18.0): gray filled boxes, no test button, ⋯ for delete, usage at the bottom left */
-    /* Select arrows sit a little in from the right edge (1.18.12) */
-    .sko-set select.sko-sel:not(.sko-lmini *), .sko-edwin select.sko-sel { appearance: none; -webkit-appearance: none; padding-right: 34px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 20 20'%3E%3Cpath d='M5 8l5 5 5-5' fill='none' stroke='%23ffffff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important; background-repeat: no-repeat !important; background-position: right 12px center !important; background-size: 16px 16px !important; }
-    .sko-edwin .sko-in, .sko-edwin .sko-sel { background: #2a2a2a; border-color: transparent; border-radius: 10px; }
-    .sko-edwin .sko-in:focus, .sko-edwin .sko-sel:focus { border-color: transparent; }
-    .sko-edwin .sko-key { height: 42px; padding-top: 10px; padding-bottom: 10px; }
-    .sko-edwin .sko-mpick .sko-sel, .sko-edwin .sko-cwrap > .sko-in { height: 42px; }
-    .sko-edwin-b { gap: 18px; }
-    .sko-edwin .sko-fh { font-size: 13px; color: #a7a7a7; }
-    .sko-edwin .sko-fh .sko-link { font-size: 13px; font-weight: 400; color: #a7a7a7; text-decoration: underline; text-underline-offset: 3px; }
-    .sko-edwin .sko-fh .sko-link:hover { color: #fff; }
-    .sko-edwin .sko-tnote { color: #8a8a8a; }
-    .sko-edwin .sko-tnote.fine { color: #8a8a8a; }
-    .sko-edwin .sko-tnote.err { color: #ff8a80; }
-    .sko-edwin .sko-tnote.warn { color: #ffb066; }
-    .sko-edwin .sko-mnote { color: #8a8a8a; }
-    .sko-edwin .sko-mnote.err { color: #ff8a80; }
-    .sko-edwin .sko-mnote.warn { color: #ffb066; }
-    .sko-edwin-h .sko-more { width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: #a7a7a7; }
-    .sko-edwin-h .sko-more:hover, .sko-edwin-h .sko-more[aria-expanded="true"] { background: #2e2e2e; color: #fff; }
-    .sko-edwin-f .sko-eduse1 { font-size: 12.5px; color: #6f6f6f; }
-    .sko-edwin-f .sko-b { border: 0; border-radius: 999px; background: #2f2f2f; padding: 9px 20px; }
-    .sko-edwin-f .sko-b:hover:not(:disabled) { background: #3a3a3a; }
-    .sko-edwin-f .sko-b.primary { background: #1ed760; color: #000; }
-    .sko-edwin-f .sko-b.primary:hover:not(:disabled) { background: #3be477; }
-    .sko-edwin .sko-link.sko-relaylink { font-size: 13px; font-weight: 400; color: #a7a7a7; text-decoration: underline; text-underline-offset: 3px; }
-    .sko-edwin .sko-fhr { display: inline-flex; gap: 14px; align-items: baseline; }
-    .sko-edwin .sko-fh .sko-testlink { margin-left: 0; }
-    .sko-edwin .sko-fh .sko-testlink:disabled, .sko-edwin .sko-fh .sko-testlink:disabled:hover { opacity: 0.5; cursor: default; text-decoration: none; color: #a7a7a7; }
-    .sko-mi[hidden] { display: none; }
-    .sko-mit { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
-    .sko-mi.has-sub { padding: 9px 12px; align-items: flex-start; }
-    .sko-mi .sko-mis { font-size: 12px; color: #a7a7a7; line-height: 1.45; white-space: normal; }
-    .sko-mconf { padding: 10px 12px 10px 12px; }
-    .sko-mconf-q { font-size: 13px; line-height: 1.45; color: #ff8a80; margin: 0 0 4px 0; }
-    .sko-mconf-t { font-size: 12px; line-height: 1.5; color: #a7a7a7; margin: 0 0 14px 0; }
-    .sko-mconf-b { display: flex; justify-content: flex-end; gap: 8px; }
-    .sko-mcb { padding: 7px 16px; border: 0; border-radius: 999px; background: #3a3a3a; color: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
-    .sko-mcb:hover { background: #454545; }
-    .sko-mcb.danger { background: #e5534b; }
-    .sko-mcb.danger:hover { background: #ee6a62; }
-    .sko-erow .sko-sub .sko-usg { color: #d0d0d0; font-variant-numeric: tabular-nums; }
-    .sko-qoff { opacity: 0.38; pointer-events: none; }
-    .sko-qnote { margin-top: 8px; }
-    .sko-mnote { min-height: 1.5em; }
-    .sko-hint.ok { color: #9a9a9a; }
-    .sko-hint.sko-tnote.ok { color: #8a8a8a; } /* Connection test result is a real status, so it keeps its green */
-    .sko-ex > .sko-exh, .sko-rtl .tag.new { color: rgba(255,255,255,0.7); }
-    .sko-rtout .sko-rtl:nth-of-type(2) { box-shadow: inset 0 0 0 1.5px var(--sko-line); }
-    .sko-langnote { background: #222; }
-    .sko-row.sko-dis .sko-name { color: #7a7a7a; }
-    .sko-row.sko-dis .sko-sub { color: #6a6a6a; }
-    .sko-row.sko-dis .sko-sel { opacity: 0.5; }
-    /* ═══ Saved tab, same look as the Engines tab (1.19.0) ═══ */
-    .sko-lhd { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-    .sko-lhd-t { min-width: 0; }
-    .sko-lhd-n { font-size: 15px; font-weight: 700; color: #fff; }
-    .sko-lhd-d { font-size: 12.5px; color: #a7a7a7; margin-top: 3px; }
-    .sko-lhd .sko-more, .sko-dtop .sko-more { width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: #cfcfcf; }
-    .sko-lhd .sko-more:hover, .sko-lhd .sko-more[aria-expanded="true"], .sko-dtop .sko-more:hover, .sko-dtop .sko-more[aria-expanded="true"] { background: #2e2e2e; color: #fff; }
-    .sko-stats { display: flex; gap: 0; background: #222; border-radius: 12px; }
-    .sko-stat, .sko-stat:hover { flex: 1; display: block; padding: 12px 16px; border-radius: 0; background: none; }
-    .sko-stat + .sko-stat { border-left: 1px solid #2e2e2e; }
-    .sko-stat b { display: block; font-size: 19px; line-height: 1.3; color: #fff; }
-    .sko-stat span { font-size: 12px; color: #a7a7a7; }
-    .sko-srow .sko-search, .sko-search { height: 40px; padding: 0 14px 0 38px; border: 0; border-radius: 10px; background: #222 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 20 20'%3E%3Ccircle cx='9' cy='9' r='5.5' fill='none' stroke='%238a8a8a' stroke-width='1.6'/%3E%3Cpath d='M13.2 13.2L17 17' fill='none' stroke='%238a8a8a' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 14px center; }
-    .sko-srow .sko-search:focus, .sko-search:focus { border: 0; outline: none; background-color: #2a2a2a; }
-    .sko-set.sko-kbd .sko-search:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-    .sko-lib { background: #222; border-radius: 12px; padding: 4px 12px; }
-    .sko-lrow, .sko-lrow:hover { background: none; border-bottom: 0; border-top: 1px solid #2e2e2e; padding: 0; }
-    .sko-lrow:first-child { border-top: 0; }
-    .sko-lopen { padding: 10px 0; gap: 12px; }
-    .sko-lopen:hover .sko-lt { text-decoration: underline; text-underline-offset: 3px; }
-    .sko-lcov { width: 44px; height: 44px; border-radius: 6px; }
-    .sko-lt { font-size: 14px; }
-    .sko-la { font-size: 12.5px; color: #a7a7a7; margin-top: 2px; }
-    .sko-lopen .sko-ldate { font-size: 12.5px; color: #8a8a8a; }
-    .sko-lgo { flex: none; color: #8a8a8a; font-size: 18px; line-height: 1; margin: 0 2px 0 4px; }
-    .sko-lib > .sko-empty { padding: 14px 4px; }
-    .sko-back, .sko-dtop .sko-back { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; font-size: 13px; line-height: 1.4; color: #a7a7a7; }
-    .sko-back:hover { color: #fff; }
-    .sko-back .sko-bki { font-size: 18px; line-height: 1; margin-top: -2px; }
-    .sko-dtop { background: #222; border-radius: 12px; padding: 12px; gap: 14px; }
-    .sko-sum, .sko-sum.on { background: none; padding: 6px 12px; }
-    .sko-sum:hover { background: #2a2a2a; }
-    .sko-sum span { color: #a7a7a7; font-weight: 700; }
-    .sko-sum b { color: #d0d0d0; }
-    .sko-sum.on, .sko-sum.on:hover { background: #3a3a3a; }
-    .sko-sum.on span, .sko-sum.on b { color: #fff !important; }
-    .sko-pairs { background: #222; border-radius: 12px; padding: 4px 12px; }
-    .sko-pair { border-bottom: 0; border-top: 1px solid #2e2e2e; padding: 11px 0; }
-    .sko-pair:first-child { border-top: 0; }
-    .sko-pair:hover:not(.editing), .sko-pair.editing { background: none !important; }
-    .sko-pair:hover:not(.editing) .kb { text-decoration: underline; text-decoration-color: rgba(255,255,255,0.25); text-underline-offset: 4px; }
-    /* ═══ Icons (1.23.0) ═══ */
+    @keyframes sko-pop { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+    .sko-set :where(button, input, select, textarea) { margin: 0; font-family: inherit; letter-spacing: inherit; }
+    .sko-set :where(h1, h2) { margin: 0; color: var(--ds-t1); }
+    .sko-set :focus { outline: none; }
+    .sko-set :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .sko-set:focus, .sko-set:not(.sko-kbd) :focus-visible, .sko-set:not(.sko-kbd) .sko-sw input:focus-visible + span { outline: none; }
+    /* Header, shared by the panel and the engine screen: ‹ title ⋯ ✕ */
+    .sko-hd, .sko-edwin-h { flex: none; display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 8px 0 16px; }
+    .sko-ph, .sko-edwin-t { flex: 1; min-width: 0; font-size: var(--ds-fs-lg); font-weight: 700; line-height: 1.4; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sko-hact { flex: none; display: flex; }
+    .sko-ib, .sko-more, .sko-edx { flex: none; width: 32px; height: 32px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ds-t2); cursor: pointer; }
+    .sko-ib:hover, .sko-more:hover:not(:disabled), .sko-more[aria-expanded="true"], .sko-edx:hover { background: var(--ds-field); color: var(--ds-t1); }
+    .sko-more:disabled { opacity: 0.4; cursor: default; }
+    .sko-hback, .sko-edwin:not(.sko-bk) .sko-edx { margin-left: -10px; }
+    /* Main screen and inner screens: the inner one slides in over the main one */
+    .sko-body { position: relative; flex: 1; min-height: 0; overflow: hidden; overflow: clip; }
+    .sko-main, .sko-panes { position: absolute; inset: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 0 16px 16px; background: var(--ds-bg); scrollbar-width: thin; scrollbar-color: #4d4d4d transparent; transition: transform 0.32s var(--ds-ease), visibility 0s; }
+    .sko-panes { visibility: hidden; transform: translateX(100%); transition-delay: 0s, 0.32s; }
+    .sko-set.sko-inner .sko-panes { visibility: visible; transform: none; transition-delay: 0s; }
+    .sko-set.sko-inner .sko-main { transform: translateX(-60px); }
+    .sko-col, .sko-sec { display: flex; flex-direction: column; }
+    /* Icons (1.23.0) */
     .sko-ic { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; line-height: 0; }
     .sko-ic svg { display: block; width: 100%; height: 100%; }
-    .sko-micon { flex: none; width: 16px; height: 16px; opacity: 1; }
-    .sko-set .sko-addeng svg { width: 18px; height: 18px; }
-    .sko-lgo.sko-ic { width: 16px; height: 16px; margin: 0 0 0 4px; color: var(--ds-t3); font-size: 0; }
-    .sko-back .sko-bki.sko-ic { width: 15px; height: 15px; margin: 0; font-size: 0; }
-    .sko-extic.sko-ic { width: 13px; height: 13px; margin-left: 3px; vertical-align: -2px; display: inline-block; }
-    .sko-extic.sko-ic svg { width: 13px; height: 13px; }
-    .sko-elist .sko-grip svg, .sko-grip svg { width: 18px; height: 18px; }
-    .sko-keyeye svg { width: 18px; height: 18px; margin: 1px; }
-    /* ═══ Song detail: the cover is a play button (1.24.0) ═══ */
-    .sko-set .sko-dcov.sko-dplay { position: relative; overflow: hidden; padding: 0; border: 0; border-radius: 8px; cursor: pointer; font: inherit; }
-    .sko-set .sko-lcov { border-radius: 8px; }
+    .sko-extic.sko-ic { width: 13px; height: 13px; margin-left: 3px; vertical-align: -2px; }
+    /* Rows */
+    .sko-r, .sko-row { display: flex; align-items: center; gap: 12px; min-height: 42px; }
+    .sko-row { padding: 6px 0; min-height: 52px; }
+    .sko-rn, .sko-txt { flex: 1; min-width: 0; }
+    .sko-name { display: flex; align-items: center; gap: 6px; }
+    .sko-sub, .sko-hint { font-size: var(--ds-fs-sm); line-height: 1.45; color: var(--ds-t2); overflow-wrap: anywhere; }
+    .sko-beta { font-size: var(--ds-fs-xs); color: var(--ds-t2); }
+    .sko-set h2 { display: flex; align-items: center; justify-content: space-between; height: 32px; margin-top: 20px; font-size: var(--ds-fs-md); font-weight: 700; }
+    .sko-dis, .sko-off, .sko-qoff { opacity: 0.45; }
+    .sko-dis .sko-sw, .sko-qoff { pointer-events: none; }
+    .sko-go, .sko-addeng { display: flex; align-items: center; gap: 12px; width: calc(100% + 16px); min-height: 42px; margin: 0 -8px; padding: 0 8px; border: 0; border-radius: var(--ds-r-sm); background: none; color: var(--ds-t1); font-size: var(--ds-fs-md); text-align: left; cursor: pointer; }
+    .sko-go:hover, .sko-addeng:hover:not(:disabled) { background: var(--ds-surface); }
+    .sko-go-n { flex: 1; min-width: 0; }
+    .sko-go-v { min-width: 0; max-width: 60%; color: var(--ds-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sko-go .sko-ic { width: 16px; height: 16px; margin-left: -8px; color: var(--ds-t2); }
+    .sko-navs { margin-top: 20px; }
+    .sko-ver { margin-top: 20px; font-size: var(--ds-fs-sm); color: var(--ds-t2); }
+    /* Switch */
+    .sko-sw { position: relative; flex: none; width: 40px; height: 22px; cursor: pointer; }
+    .sko-sw::before { content: ''; position: absolute; inset: -10px; } /* Larger press area, under the switch */
+    .sko-sw input { position: absolute; width: 0; height: 0; opacity: 0; }
+    .sko-sw span { position: absolute; inset: 0; border-radius: 11px; background: #535353; transition: background-color 0.2s ease; }
+    .sko-sw span::before { content: ''; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.26s var(--ds-ease); }
+    .sko-sw input:checked + span { background: var(--ds-accent); }
+    .sko-sw input:checked + span::before { transform: translateX(18px); background: var(--ds-on); }
+    .sko-set.sko-kbd .sko-sw input:focus-visible + span { outline: 2px solid #fff; outline-offset: 2px; }
+    /* Buttons, links, fields */
+    .sko-b { flex: none; height: 32px; padding: 0 16px; border: 0; border-radius: var(--ds-r-pill); background: none; box-shadow: inset 0 0 0 1px #7c7c7c; color: var(--ds-t1); font-size: var(--ds-fs-md); font-weight: 700; line-height: 1; white-space: nowrap; cursor: pointer; transition: transform 0.2s var(--ds-ease); }
+    .sko-b:hover:not(:disabled) { box-shadow: inset 0 0 0 1px #fff; }
+    .sko-b:active:not(:disabled) { transform: scale(0.96); }
+    .sko-b:disabled { opacity: 0.4; cursor: default; }
+    .sko-b:is(.primary, .main) { background: var(--ds-accent); box-shadow: none; color: var(--ds-on); }
+    .sko-b:is(.primary, .main):hover:not(:disabled) { background: var(--ds-accent-hi); box-shadow: none; }
+    .sko-b.sko-cfdanger { background: var(--ds-red-fill); box-shadow: none; }
+    .sko-b.sko-cfdanger:hover:not(:disabled) { background: #e04a43; box-shadow: none; }
+    .sko-b.sm { height: 28px; padding: 0 12px; font-size: var(--ds-fs-sm); }
+    .sko-link { padding: 0; border: 0; background: none; color: var(--ds-t2); font-size: var(--ds-fs-sm); font-weight: 700; text-align: left; cursor: pointer; }
+    .sko-link:hover:not(:disabled) { color: var(--ds-t1); text-decoration: underline; }
+    .sko-link:disabled { opacity: 0.5; cursor: default; }
+    .sko-in, .sko-sel { min-width: 0; height: var(--ds-h-field); padding: 0 12px; border: 0; border-radius: var(--ds-r-sm); background-color: var(--ds-field); color: var(--ds-t1); font-size: var(--ds-fs-md); }
+    .sko-in { flex: 1; width: 100%; }
+    .sko-in:hover, .sko-sel:hover, .sko-in:focus { background-color: var(--ds-field-hi); }
+    .sko-in::placeholder { color: #9a9a9a; opacity: 1; }
+    .sko-sel { appearance: none; -webkit-appearance: none; padding-right: 32px; cursor: pointer; text-overflow: ellipsis; background-repeat: no-repeat; background-position: right 12px center; background-size: 14px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23b3b3b3' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); }
+    .sko-sel:disabled { opacity: 0.5; cursor: default; }
+    .sko-sel option { background: #282828; color: #fff; }
+    .sko-sel.sko-se { flex: none; height: 32px; padding: 0 22px 0 8px; background-color: transparent; background-position: right 2px center; color: var(--ds-t2); text-align: right; }
+    .sko-sel.sko-se:hover { color: var(--ds-t1); }
+    .sko-grow { flex: 1; }
+    .sko-hint.err, .sko-pmsg.err, .sko-st.err { color: var(--ds-red); }
+    .sko-hint.warn, .sko-warnline { color: var(--ds-orange); }
+    /* Notices at the top of the main screen */
+    .sko-banner { margin-bottom: 8px; font-size: var(--ds-fs-sm); color: var(--ds-orange); }
+    .sko-nfold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.28s var(--ds-ease), opacity 0.2s ease; }
+    .sko-nfold.gone { grid-template-rows: 0fr; opacity: 0; }
+    .sko-fold-in { min-height: 0; overflow: hidden; }
+    .sko-langnote { margin-bottom: 8px; padding: 4px 4px 4px 12px; border-radius: var(--ds-r-md); background: var(--ds-surface); font-size: var(--ds-fs-sm); }
+    .sko-ln-h { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+    .sko-ln-t { flex: 1; min-width: 0; }
+    .sko-langbar { padding: 4px 8px 8px 0; }
+    .sko-langrow { display: flex; flex-direction: column; gap: 4px; }
+    .sko-lcell { display: flex; align-items: center; gap: 8px; }
+    .sko-lcell .sko-lcap { flex: 1; }
+    .sko-lcell .sko-sel { width: 150px; height: 32px; }
+    .sko-lval, .sko-lchev { display: none; }
+    .sko-lnote { margin-top: 6px; color: var(--ds-t2); }
+    /* Current song: state, main button, ⋯ (hidden while it has nothing to offer) */
+    .sko-now { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-bottom: 8px; }
+    .sko-song { flex: 1; min-width: 0; }
+    .sko-st { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
+    .sko-warnline { font-size: var(--ds-fs-sm); }
+    .sko-nowb { flex: none; display: flex; align-items: center; gap: 4px; margin-right: -8px; }
+    .sko-nowb .sko-mwrap:has(> .sko-more:disabled) { display: none; }
+    .sko-nowb:has(.sko-more:disabled) { margin-right: 0; }
+    /* Translation style: segmented control with a sliding mark */
+    .sko-styles { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); height: 32px; margin-bottom: 8px; border-radius: 16px; background: var(--ds-field); }
+    .sko-ind { position: absolute; left: 0; top: 0; bottom: 0; width: 33.3333%; border-radius: 16px; background: var(--ds-accent); transition: transform 0.32s var(--ds-ease), opacity 0.2s ease; }
+    .sko-style { position: relative; display: grid; place-items: center; border-radius: 16px; font-weight: 700; color: var(--ds-t2); cursor: pointer; }
+    .sko-style:hover { color: var(--ds-t1); }
+    .sko-style.on { color: var(--ds-on); }
+    /* Name of the translate button on hover: the values of Spotify's tooltip (Spicy's default.css .SpicyLyrics_Tooltip) */
+    .sko-tip { position: fixed; z-index: 2147483000; left: 0; top: 0; width: max-content; max-width: min(50ch, calc(100vw - 16px)); padding: 4px 8px; border-radius: 4px; background: var(--spice-card, #282828); color: var(--spice-text, #fff); font-size: 14px; line-height: 1.45; text-align: center; word-break: keep-all; pointer-events: none;
+      box-shadow: 0 16px 24px #0000004d, 0 6px 8px #0003; animation: sko-fade 0.12s ease-out; }
+    .sko-tip-s { font-size: 12px; opacity: 0.7; }
+    /* A bar in use: only that bar stays, the lyrics under the panel show (1.30.0). A hidden button can't be pressed by mistake; the other bars can */
+    .sko-set { transition: background-color 0.2s ease, box-shadow 0.2s ease; }
+    .sko-main { transition: transform 0.32s var(--ds-ease), background-color 0.2s ease, visibility 0s; }
+    .sko-hd, .sko-main > *, .sko-disp > * { transition: opacity 0.2s ease; }
+    .sko-set.sko-peek { background-color: transparent; box-shadow: none; }
+    .sko-set.sko-peek .sko-main { background-color: transparent; }
+    .sko-set.sko-peek :is(.sko-hd, .sko-main > :not(.sko-disp), .sko-disp > :not(.sko-peeked)) { opacity: 0; }
+    .sko-set.sko-peek :is(.sko-hd, .sko-main > :not(.sko-disp), .sko-disp > :not(.sko-sl)) { pointer-events: none; }
+    /* Level sliders: the whole row is the handle */
+    .sko-sl { position: relative; display: flex; align-items: center; justify-content: space-between; height: 38px; margin-bottom: 6px; padding: 0 14px 0 12px; border-radius: var(--ds-r-md); background: var(--ds-field); overflow: hidden; }
+    .sko-sl:hover { background: var(--ds-field-hi); }
+    .sko-kbd .sko-sl:has(:focus-visible) { outline: 2px solid #fff; outline-offset: 2px; }
+    .sko-sl-n, .sko-sl-v { position: relative; pointer-events: none; }
+    .sko-sl-v { font-size: 13px; color: #d6d6d6; }
+    /* On the white fill: the words turn dark exactly where the fill is under them, the knob is dark */
+    .sko-sl:is(.chg, .drag) { isolation: isolate; }
+    .sko-sl:is(.chg, .drag) :is(.sko-sl-n, .sko-sl-v) { color: #fff; mix-blend-mode: difference; }
+    .sko-sl:is(.chg, .drag) .sko-sl-tr b::after { background: var(--ds-on); }
+    .sko-sl-tr { position: absolute; inset: 0; cursor: ew-resize; touch-action: none; }
+    .sko-set.sko-kbd .sko-sl-tr:focus-visible { outline: none; }
+    .sko-sl-tr u { position: absolute; inset: 0; background: #484848; transition: transform 0.3s var(--ds-ease), background-color 0.2s ease; }
+    .sko-sl:hover .sko-sl-tr u { background: #525252; }
+    .sko-sl:is(.chg, .drag) .sko-sl-tr u { background: var(--ds-accent); }
+    .sko-sl-tr b { position: absolute; inset: 0; transition: transform 0.3s var(--ds-ease); }
+    .sko-sl-tr b::after { content: ""; position: absolute; right: 4px; top: 11px; width: 3px; height: 16px; border-radius: 2px; background: #fff; opacity: 0.75; transition: opacity 0.15s ease, scale 0.25s var(--ds-ease); }
+    .sko-sl:is(:hover, .drag) .sko-sl-tr b::after { opacity: 1; }
+    .sko-sl.drag .sko-sl-tr b::after { scale: 1 1.35; }
+    .sko-sl.drag .sko-sl-tr :is(u, b) { transition-duration: 0s, 0.2s; }
+    .sko-sl-tr em { position: absolute; top: 50%; width: 3px; height: 3px; margin: -1.5px 0 0 -8px; border-radius: 50%; background: #fff; opacity: 0.28; }
+    /* Engines */
+    .sko-edesc { margin-bottom: 8px; }
+    .sko-empty1 { margin-bottom: 8px; padding: 12px; border-radius: var(--ds-r-md); background: var(--ds-surface); }
+    .sko-e1t { font-weight: 700; }
+    .sko-e1s { font-size: var(--ds-fs-sm); color: var(--ds-t2); }
+    .sko-e1b { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .sko-elist .sko-erow { position: relative; gap: 8px; min-height: 60px; margin: 0 -8px; padding: 0 2px 0 0; border-radius: var(--ds-r-sm); background: var(--ds-bg); cursor: pointer; user-select: none; }
+    .sko-elist .sko-erow:is(:hover, .drag) { background: var(--ds-surface); }
+    .sko-elist .sko-erow.drag { z-index: 3; box-shadow: 0 8px 24px rgba(0,0,0,0.65); cursor: grabbing; will-change: transform; }
+    .sko-elist.dragging .sko-erow:not(.drag) { transition: transform 0.24s var(--ds-ease); will-change: transform; }
+    .sko-grip { flex: none; width: 28px; height: 44px; display: grid; place-items: center; color: #7a7a7a; cursor: grab; touch-action: none; border-radius: var(--ds-r-sm); }
+    .sko-grip svg { width: 18px; height: 18px; pointer-events: none; }
+    .sko-grip:hover, .sko-erow.drag .sko-grip { color: var(--ds-t1); }
+    .sko-num { display: none; }
+    .sko-erow .sko-nm { flex: none; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sko-erow:first-child:not(.off) .sko-nm { font-weight: 700; }
+    .sko-erow .sko-mdl { min-width: 0; font-size: var(--ds-fs-xs); color: var(--ds-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sko-erow.off :is(.sko-nm, .sko-sub) { color: var(--ds-t2); }
+    .sko-dotst { display: none; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+    .sko-dotst:is(.warn, .err) { display: inline-block; }
+    .sko-stt { font-weight: 400; }
+    .sko-dotst.warn, .sko-stt.warn { color: var(--ds-orange); }
+    .sko-dotst.err, .sko-stt.err { color: var(--ds-red); }
+    .sko-echev { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ds-t2); cursor: pointer; }
+    .sko-echev:hover { background: var(--ds-field); color: var(--ds-t1); }
+    .sko-echev svg { width: 16px; height: 16px; }
+    .sko-addeng { min-height: 52px; gap: 8px; }
+    .sko-addeng .sko-ic { width: 20px; margin-left: -4px; }
+    .sko-addeng:disabled { opacity: 0.4; cursor: default; }
+    /* Engine screen (over the whole panel) and the backup window (a small dialog) */
+    .sko-edback { position: absolute; inset: 0; z-index: 30; display: flex; background: var(--ds-bg); }
+    .sko-edback:not(.sko-redraw) > .sko-edwin:not(.sko-bk) { animation: sko-slide 0.28s var(--ds-ease); }
+    @keyframes sko-slide { from { opacity: 0.3; transform: translateX(40px); } }
+    .sko-edwin { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+    .sko-edwin-b { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 4px 16px 0; scrollbar-width: thin; scrollbar-color: #4d4d4d transparent; }
+    .sko-edwin-f { flex: none; display: flex; align-items: center; gap: 12px; padding: 16px; }
+    .sko-edwin:not(.sko-bk) .sko-edwin-f { flex-direction: row-reverse; justify-content: flex-end; }
+    .sko-edwin:not(.sko-bk) .sko-edwin-f > .sko-grow { display: none; }
+    .sko-eduse1 { min-width: 0; font-size: var(--ds-fs-sm); color: var(--ds-t2); }
+    .sko-eduse1 .warn { color: var(--ds-orange); }
+    .sko-edback:has(> .sko-bk) { align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,0.6); animation: sko-fade 0.16s ease; }
+    .sko-edwin.sko-bk, .sko-cfwin { flex: 0 1 auto; width: 100%; border-radius: var(--ds-r-lg); background: var(--ds-raised); box-shadow: 0 16px 40px rgba(0,0,0,0.5); animation: sko-pop 0.2s var(--ds-ease); }
+    .sko-bk .sko-edwin-b { gap: 8px; }
+    .sko-bk .sko-edwin-f { gap: 8px; }
+    .sko-fsp { flex: 1; }
+    .sko-fl { display: flex; flex-direction: column; }
+    .sko-fh { display: flex; align-items: center; justify-content: space-between; min-height: 30px; font-weight: 700; }
+    .sko-fhr { display: inline-flex; gap: 14px; }
+    .sko-fl > .sko-hint { margin-top: 6px; }
+    .sko-tnote, .sko-mnote { min-height: 1.45em; }
+    .sko-ctl { display: flex; align-items: center; gap: 8px; }
+    .sko-keyrow { position: relative; }
+    .sko-key { padding: 10px 40px 10px 12px; line-height: 20px; resize: none; overflow: hidden; white-space: pre; -webkit-text-security: disc; }
+    .sko-key.show { -webkit-text-security: none; }
+    .sko-keyeye, .sko-cchev { position: absolute; right: 5px; top: 50%; width: 30px; height: 30px; margin-top: -15px; padding: 6px; border: 0; border-radius: var(--ds-r-sm); background: var(--ds-field); color: var(--ds-t2); cursor: pointer; }
+    :is(.sko-keyrow, .sko-cwrap):hover :is(.sko-keyeye, .sko-cchev), .sko-in:focus ~ :is(.sko-keyeye, .sko-cchev) { background: var(--ds-field-hi); }
+    .sko-keyeye:hover, .sko-cchev:hover { color: var(--ds-t1); }
+    .sko-keyeye svg, .sko-cchev svg { display: block; width: 18px; height: 18px; }
+    .sko-mpick, .sko-cwrap { flex: 1; min-width: 0; display: flex; position: relative; }
+    .sko-cwrap > .sko-in { padding-right: 40px; }
+    .sko-trow { display: flex; }
+    .sko-tn { min-width: 0; margin-left: -8px; padding: 3px 8px; border-radius: var(--ds-r-sm); cursor: text; overflow: hidden; text-overflow: ellipsis; }
+    .sko-tn:hover { background: var(--ds-surface); }
+    .sko-tname.sko-in { height: 32px; margin-left: -8px; padding: 0 8px; font-size: inherit; font-weight: 700; }
+    .sko-agree { display: flex; align-items: flex-start; gap: 10px; font-size: var(--ds-fs-sm); line-height: 1.45; cursor: pointer; }
+    .sko-agree input { flex: none; width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--ds-accent); cursor: pointer; }
+    .sko-relaylink { align-self: flex-start; }
+    .sko-xfer { flex: none; width: 100%; height: auto; margin: 8px 0; padding: 10px 12px; resize: vertical; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+    /* ⋯ menu */
+    .sko-mwrap { position: relative; flex: none; }
+    .sko-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; width: max-content; min-width: 196px; max-width: 290px; padding: 4px; border-radius: var(--ds-r-md); background: var(--ds-menu); box-shadow: 0 16px 24px rgba(0,0,0,0.3), 0 6px 8px rgba(0,0,0,0.2); }
+    .sko-menu.up { top: auto; bottom: calc(100% + 4px); }
+    .sko-mi { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 0 12px; border: 0; border-radius: var(--ds-r-sm); background: none; color: var(--ds-t1); font-size: var(--ds-fs-md); text-align: left; cursor: pointer; }
+    .sko-mi:hover, .sko-mi:focus-visible { background: #3e3e3e; }
+    .sko-mi.danger { color: var(--ds-red); }
+    .sko-mi.sko-div { position: relative; margin-top: 9px; }
+    .sko-mi.sko-div::before { content: ''; position: absolute; left: 8px; right: 8px; top: -5px; height: 1px; background: rgba(255,255,255,0.1); }
+    .sko-micon { flex: none; width: 16px; height: 16px; }
+    .sko-hd { position: relative; z-index: 5; } /* Its ⋯ menu opens over the screen below */
+    /* Confirm window */
+    .sko-cfback { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,0.6); animation: sko-fade 0.16s ease; }
+    .sko-cfwin { padding: 20px; }
+    .sko-cft { font-size: var(--ds-fs-lg); font-weight: 700; line-height: 1.4; }
+    .sko-cfb { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+    /* Saved translations */
+    .sko-stats { display: flex; gap: 16px; margin-bottom: 8px; font-size: var(--ds-fs-sm); color: var(--ds-t2); }
+    .sko-stat { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 6px; }
+    .sko-stat b { color: var(--ds-t1); font-variant-numeric: tabular-nums; }
+    .sko-srow { margin-bottom: 8px; }
+    .sko-lhead { display: none; }
+    .sko-lw { display: flex; flex-direction: column; }
+    .sko-lw > .sko-b { align-self: center; margin-top: 8px; }
+    .sko-lopen { display: flex; align-items: center; gap: 12px; width: calc(100% + 16px); min-height: 60px; margin: 0 -8px; padding: 0 8px; border: 0; border-radius: var(--ds-r-sm); background: none; color: var(--ds-t1); text-align: left; cursor: pointer; }
+    .sko-lopen:hover { background: var(--ds-surface); }
+    .sko-lcov, .sko-dcov { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: var(--ds-r-sm); background: var(--ds-field) center / cover no-repeat; color: var(--ds-t2); font-size: 18px; }
+    .sko-ltxt, .sko-ttl { flex: 1; min-width: 0; }
+    .sko-lt { font-size: var(--ds-fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sko-lt .now { margin-left: 6px; font-size: var(--ds-fs-sm); color: var(--ds-t2); }
+    .sko-la, .sko-dsub { font-size: var(--ds-fs-sm); color: var(--ds-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sko-ldate { flex: none; font-size: var(--ds-fs-sm); color: var(--ds-t2); font-variant-numeric: tabular-nums; }
+    .sko-lgo { display: none; }
+    .sko-empty { padding: 48px 8px; text-align: center; color: var(--ds-t2); white-space: pre-line; }
+    /* Song detail: the cover is a play button; the title is in the panel header */
+    .sko-dtop { display: flex; align-items: center; gap: 12px; min-height: 52px; margin-bottom: 8px; }
+    .sko-dtitle { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .sko-dnow { display: block; font-size: var(--ds-fs-sm); color: var(--ds-t2); }
+    .sko-dplay { position: relative; overflow: hidden; padding: 0; border: 0; cursor: pointer; }
     .sko-pov { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,0.45); color: #fff; opacity: 0; transition: opacity 0.15s ease; }
     .sko-pov > * { grid-area: 1 / 1; display: none; }
-    .sko-pov .sko-ic { width: 26px; height: 26px; filter: drop-shadow(0 1px 3px rgba(0,0,0,0.5)); }
-    .pv-ring svg { display: block; width: 30px; height: 30px; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.4)); }
-    .sko-dplay:hover .sko-pov, .sko-dplay:focus-visible .sko-pov, .sko-dplay.current .sko-pov { opacity: 1; }
-    /* not loaded: hover shows ▶ · loaded: the ring (hover: the ring goes away and ❚❚ shows, or ▶ when paused) */
-    .sko-dplay:not(.current):hover .pv-play, .sko-dplay:not(.current):focus-visible .pv-play { display: grid; }
-    .sko-dplay.current .pv-ring { display: grid; }
-    .sko-dplay.current:hover .pv-ring, .sko-dplay.current:focus-visible .pv-ring { display: none; }
-    .sko-dplay.current.playing:hover .pv-pause, .sko-dplay.current.playing:focus-visible .pv-pause { display: grid; }
-    .sko-dplay.current:not(.playing):hover .pv-play, .sko-dplay.current:not(.playing):focus-visible .pv-play { display: grid; }
-    .sko-set:not(.sko-kbd) .sko-dplay:focus { outline: none; }
-    .sko-dnow { margin-left: 8px; font-size: var(--ds-fs-xs); font-weight: 700; color: var(--ds-t2); vertical-align: 2px; }
-    .sko-dnow[hidden] { display: none; }
-    /* ═══ Confirm window (1.22.0): centered small window over the dimmed settings window ═══ */
-    .sko-cfback { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; background: rgba(0,0,0,0.6); border-radius: 12px; animation: sko-fade 0.16s ease; }
-    .sko-cfwin { width: min(330px, 100%); box-sizing: border-box; background: var(--ds-raised); border-radius: var(--ds-r-lg); padding: 22px 22px 18px; box-shadow: 0 16px 40px rgba(0,0,0,0.5); animation: sko-pop 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
-    .sko-cft { font-size: var(--ds-fs-xl); font-weight: 700; color: var(--ds-t1); line-height: 1.4; }
-    .sko-cfb { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
-    .sko-cfwin .sko-b { height: var(--ds-h-btn); padding: 0 20px; border: 0; border-radius: var(--ds-r-pill); font-size: var(--ds-fs-md); font-weight: 700; background: #3a3a3a; color: var(--ds-t1); cursor: pointer; }
-    .sko-cfwin .sko-b:hover { background: #454545; }
-    .sko-cfwin .sko-b.primary { background: var(--ds-green); color: #000; }
-    .sko-cfwin .sko-b.primary:hover { background: #3be477; }
-    .sko-cfwin .sko-b.sko-cfdanger { background: var(--ds-red-fill); color: #fff; }
-    .sko-cfwin .sko-b.sko-cfdanger:hover { background: #ee6a62; }
-    /* ═══ Design system v1 — stage 3 (DESIGN.md): the settings window parts on the tokens ═══ */
-    /* Section titles: one style everywhere (xl, white). The gray small sub-titles become section titles too */
-    .sko-set .sko-sec > h4, .sko-set .sko-h4row h4, .sko-set .sko-gh, .sko-set .sko-lhd-n { font-size: var(--ds-fs-xl); font-weight: 700; color: var(--ds-t1); padding: 0; margin: 0; }
-    .sko-set .sko-gsec { gap: 10px; }
-    .sko-set .sko-edesc, .sko-set .sko-lhd-d { font-size: var(--ds-fs-sm); color: var(--ds-t2); margin: 3px 0 0; }
-    .sko-set .sko-ehead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-    .sko-set .sko-ehead .sko-lhd-t { min-width: 0; }
-    /* Round icon buttons (⋯ ✕ +): 32px circle, no border, gray; field color on hover */
-    .sko-set .sko-more, .sko-edwin .sko-more, .sko-set .sko-addeng, .sko-edwin .sko-edx { width: var(--ds-h-icon); height: var(--ds-h-icon); flex: none; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #cfcfcf; cursor: pointer; }
-    .sko-set .sko-more:hover, .sko-set .sko-more[aria-expanded="true"], .sko-edwin .sko-more:hover, .sko-edwin .sko-more[aria-expanded="true"], .sko-set .sko-addeng:hover:not(:disabled), .sko-edwin .sko-edx:hover { background: var(--ds-field); color: var(--ds-t1); }
-    .sko-set .sko-addeng svg { width: 16px; height: 16px; }
-    .sko-set .sko-addeng:disabled { opacity: 0.4; cursor: default; }
-    /* Tabs: chosen = green; the rest have no background */
-    .sko-set .sko-tab { font-size: var(--ds-fs-md); font-weight: 700; color: var(--ds-t1); background: transparent; }
-    .sko-set .sko-tab:hover:not([aria-selected="true"]) { background: var(--ds-field); }
-    .sko-set .sko-tab[aria-selected="true"] { background: var(--ds-green); color: #000; }
-    .sko-set .sko-lval { font-size: var(--ds-fs-md); }
-    /* Row text */
-    .sko-set .sko-row .sko-name, .sko-set .sko-nm, .sko-set .sko-lt, .sko-set .sko-now .sko-t { font-size: var(--ds-fs-lg); font-weight: 700; color: var(--ds-t1); }
-    .sko-set .sko-row .sko-sub, .sko-set .sko-erow .sko-sub, .sko-set .sko-la, .sko-set .sko-dsub, .sko-set .sko-now .sko-a, .sko-set .sko-now .sko-st, .sko-set .sko-stat span { font-size: var(--ds-fs-sm); }
-    .sko-set .sko-row .sko-sub, .sko-set .sko-la, .sko-set .sko-dsub, .sko-set .sko-now .sko-a, .sko-set .sko-stat span { color: var(--ds-t2); }
-    .sko-set .sko-stt { font-weight: 700; }
-    .sko-set .sko-stat b { font-size: var(--ds-fs-2xl); }
-    .sko-set .sko-dtitle { font-size: var(--ds-fs-xl); }
-    .sko-set .sko-pair .n { font-size: var(--ds-fs-sm); color: var(--ds-t3); }
-    .sko-set .sko-pair .kb, .sko-set .sko-pair .kt { font-size: var(--ds-fs-lg); }
-    .sko-set .sko-back, .sko-set .sko-back span:not(.sko-bki) { font-size: var(--ds-fs-sm); }
-    /* Badges: Beta and the model name chip */
-    .sko-set .sko-beta, .sko-set .sko-row .sko-mdl, .sko-set .sko-elist .sko-name .sko-mdl { font-size: var(--ds-fs-xs); font-weight: 700; color: var(--ds-t2); background: var(--ds-field); border-radius: var(--ds-r-pill); }
-    /* Text links: small, gray, underlined; white on hover */
-    .sko-set .sko-link, .sko-edwin .sko-fh .sko-link, .sko-edwin .sko-link.sko-relaylink { font-size: var(--ds-fs-sm); font-weight: 400; color: var(--ds-t2); text-decoration: underline; text-underline-offset: 3px; }
-    .sko-set .sko-link:hover, .sko-edwin .sko-fh .sko-link:hover { color: var(--ds-t1); }
-    /* Selects, inputs and the search box: one shape (field fill, no border, r-md, 40px); only a select's value is bold */
-    .sko-set .sko-sel.sko-pick, .sko-edwin .sko-sel, .sko-edwin .sko-in, .sko-set .sko-search, .sko-set .sko-srow .sko-search { height: var(--ds-h-field); box-sizing: border-box; background-color: var(--ds-field); border: 0; border-radius: var(--ds-r-md); color: var(--ds-t1); font-size: var(--ds-fs-md); }
-    .sko-set .sko-sel.sko-pick, .sko-edwin .sko-sel { font-weight: 700; }
-    .sko-edwin .sko-in { font-weight: 400; }
-    .sko-set .sko-sel.sko-pick:hover, .sko-edwin .sko-sel:hover { background-color: var(--ds-field-hi); }
-    .sko-set .sko-sel.sko-pick:focus, .sko-edwin .sko-sel:focus, .sko-edwin .sko-in:focus, .sko-set .sko-search:focus { border: 0; outline: none; background-color: var(--ds-field-hi); }
-    .sko-edwin .sko-in::placeholder, .sko-set .sko-search::placeholder { color: var(--ds-t3); }
-    /* A box that sits straight on the window background (not inside a card or dialog) uses the card color, so it lines up with the cards around it */
-    .sko-set .sko-search, .sko-set .sko-srow .sko-search { background-color: var(--ds-surface); }
-    .sko-set .sko-search:hover { background-color: #292929; }
-    .sko-set .sko-search:focus, .sko-set .sko-srow .sko-search:focus { background-color: #292929; }
-    .sko-set .sko-sec > h4, .sko-set .sko-h4row h4, .sko-set .sko-gh, .sko-set .sko-lhd-n { line-height: 1.35; }
-    /* Field labels and status lines in the edit window */
-    .sko-edwin .sko-fh, .sko-edwin .sko-fh > span { font-size: var(--ds-fs-sm); color: var(--ds-t2); }
-    .sko-edwin .sko-tnote, .sko-edwin .sko-mnote, .sko-edwin .sko-eduse1, .sko-edwin .sko-hint { font-size: var(--ds-fs-sm); }
-    .sko-edwin .sko-tnote, .sko-edwin .sko-mnote, .sko-edwin .sko-tnote.fine, .sko-edwin .sko-mnote.fine, .sko-edwin .sko-eduse1 { color: var(--ds-t2); }
-    .sko-edwin .sko-tnote.err, .sko-edwin .sko-mnote.err { color: var(--ds-red); }
-    .sko-edwin .sko-tnote.warn, .sko-edwin .sko-mnote.warn { color: var(--ds-orange); }
-    /* Edit window: raised surface, footer the same color with a divider, no outline */
-    .sko-edwin { background: var(--ds-raised); border: 0; border-radius: var(--ds-r-lg); box-shadow: 0 16px 40px rgba(0,0,0,0.5); }
-    .sko-edwin-h { border-bottom: 1px solid var(--ds-line); }
-    .sko-edwin-f { background: var(--ds-raised); border-top: 1px solid var(--ds-line); }
-    .sko-edwin-t, .sko-edwin .sko-trow .sko-tn { font-size: var(--ds-fs-xl); font-weight: 700; }
-    .sko-edwin-f .sko-b, .sko-set .sko-b { font-size: var(--ds-fs-md); font-weight: 700; }
-    /* ⋯ menus (1.22.1, style D): menu surface, no border, shadow; width 220, rows 40, 14.5px regular (400); a delete row is strong red (icon too) with a divider above it */
-    .sko-menu { background: var(--ds-menu); border: 0; border-radius: var(--ds-r-lg); padding: 6px; min-width: 220px; box-shadow: 0 12px 32px rgba(0,0,0,0.55); }
-    .sko-menu .sko-mi { min-height: 40px; padding: 0 12px; gap: 12px; align-items: center; border-radius: var(--ds-r-md); font-size: var(--ds-fs-lg); font-weight: 400; color: var(--ds-t1); }
-    .sko-menu .sko-mi:hover:not([disabled]) { background: var(--ds-field-hi); }
-    .sko-menu .sko-mi.danger { color: var(--ds-red-strong); margin-top: 0; }
-    .sko-menu .sko-mi.danger:hover:not([disabled]) { background: rgba(255,90,80,0.14); }
-    .sko-menu .sko-mi.danger::before { display: none; }
-    .sko-menu .sko-mi.danger.sko-div { position: relative; margin-top: 9px; }
-    .sko-menu .sko-mi.danger.sko-div::before { display: block; content: ''; position: absolute; left: 8px; right: 8px; top: -5px; height: 1px; background: rgba(255,255,255,0.1); }
-    .sko-menu .sko-micon { width: 16px; height: 16px; }
-    .sko-set .sko-more:disabled, .sko-edwin .sko-more:disabled { opacity: 0.4; cursor: default; background: transparent; }
+    .sko-pov .sko-ic { width: 24px; height: 24px; }
+    .pv-ring svg { display: block; width: 28px; height: 28px; }
+    .sko-dplay:is(:hover, :focus-visible, .current) .sko-pov { opacity: 1; }
+    .sko-dplay:not(.current):is(:hover, :focus-visible) .pv-play, .sko-dplay.current .pv-ring, .sko-dplay.current.playing:is(:hover, :focus-visible) .pv-pause, .sko-dplay.current:not(.playing):is(:hover, :focus-visible) .pv-play { display: grid; }
+    .sko-dplay.current:is(:hover, :focus-visible) .pv-ring { display: none; }
+    .sko-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .sko-sums { display: flex; flex-wrap: wrap; gap: 8px; }
+    .sko-sum { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 12px; border: 0; border-radius: 14px; background: var(--ds-field); color: var(--ds-t1); font-size: var(--ds-fs-sm); cursor: pointer; }
+    .sko-sum:hover { background: var(--ds-field-hi); }
+    .sko-sum b { order: 1; font-weight: 400; }
+    .sko-sum.on { background: #fff; color: #000; }
+    .sko-b.sko-chiplink { height: 28px; padding: 0; box-shadow: none; color: var(--ds-t2); font-size: var(--ds-fs-sm); }
+    .sko-b.sko-chiplink:hover:not(:disabled) { box-shadow: none; color: var(--ds-t1); text-decoration: underline; }
+    .sko-pair { padding: 6px 0; cursor: text; }
+    .sko-pair :is(.n, .st) { display: none; }
+    .sko-pair .o { font-size: var(--ds-fs-sm); color: var(--ds-t2); overflow-wrap: anywhere; }
+    .sko-pair .kb { display: block; width: calc(100% + 16px); min-height: 30px; margin: 0 -8px; padding: 3px 8px; border: 0; border-radius: var(--ds-r-sm); background: none; color: var(--ds-t1); font-size: var(--ds-fs-lg); font-weight: 700; line-height: 1.45; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+    .sko-pair:hover .kb { background: var(--ds-surface); }
+    .sko-pair.edited .kb { color: var(--ds-yellow); }
+    .sko-pair.fixed .kb { color: var(--ds-mint); }
+    .sko-pedit { display: block; min-height: 38px; max-height: 160px; margin-top: 4px; padding: 7px 12px; line-height: 1.45; resize: none; font-size: var(--ds-fs-lg); font-weight: 700; }
+    .sko-pmsg { font-size: var(--ds-fs-sm); color: var(--ds-t2); overflow-wrap: anywhere; }
+    .sko-pair .bd > .sko-pmsg { margin-top: 6px; }
+    .sko-before { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; font-size: var(--ds-fs-sm); overflow-wrap: anywhere; }
+    .sko-before .tag, .sko-rtl .tag { flex: none; color: var(--ds-t2); font-size: var(--ds-fs-xs); }
+    .sko-before.ed .tag { color: var(--ds-yellow); }
+    .sko-before.fx .tag { color: var(--ds-mint); }
+    .sko-pact { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+    .sko-plinks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+    .sko-rt { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: var(--ds-r-md); background: var(--ds-surface); }
+    .sko-rtrow, .sko-rtpick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .sko-rtrow .sko-pmsg { flex: 1; }
+    .sko-rtpick .sko-sel { flex: 1 1 100px; height: 32px; }
+    .sko-rtout { display: flex; flex-direction: column; gap: 8px; }
+    .sko-rtl { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+    .sko-rtl .cur { color: var(--ds-t2); }
+    .sko-rtl .ko { font-weight: 700; }
+    .sko-rtout .sko-pact { margin-top: 0; }
+    @media (prefers-reduced-motion: reduce) { .sko-set, .sko-set * { animation: none !important; transition: none !important; } }
+    @media (prefers-contrast: more) { .sko-set { --ds-t2: #e6e6e6; } }
   `;
 
 
@@ -5405,11 +4790,24 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     try { localStorage.setItem(LS_WARNED, Array.from(warnedOthers).join(',')); } catch (e) {}
     toast('Spicy Translate: another lyrics-translation extension is also on. Translations may show twice, or the line spacing may be off.');
   }
+  let seatRaf = 0;
+  function queueSeats(d) {
+    if (seatRaf) return;
+    const v = (d && d.defaultView) || window;
+    const run = () => { seatRaf = 0; try { ensureUi(); } catch (e) {} };
+    try { seatRaf = v.requestAnimationFrame(run); } catch (e) { seatRaf = setTimeout(run, 16); }
+  }
   function onMutations(d, muts) {
     if (!d.getElementById('SpicyLyricsPage')) return;
     let lines = null, newLines = false;
     let other = false, foreign = false;
+    let seatsChanged = false;
     for (const m of muts) {
+      if (m.type === 'childList' && (m.addedNodes.length || m.removedNodes.length) && !seatsChanged) {
+        const hit = n => n.nodeType === 1 && !isMine(n) && (n.classList.contains('ViewSwitch') || n.classList.contains('CardControls') || n.id === 'SpicyLyricsNPVCard' || n.classList.contains('ViewControls'));
+        for (const n of m.addedNodes) if (hit(n)) { seatsChanged = true; break; }
+        if (!seatsChanged) for (const n of m.removedNodes) if (hit(n)) { seatsChanged = true; break; }
+      }
       if (m.type !== 'childList' || !m.addedNodes.length) continue;
       const t = m.target;
       if (!(t && t.nodeType === 1 && (t.id === 'SpicyLyricsPage' || (t.closest && t.closest('#SpicyLyricsPage'))))) continue;
@@ -5424,6 +4822,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         }
       }
     }
+    if (seatsChanged) queueSeats(d);
     if (other && enabled) queueCredits();
     if (foreign) noteOthers();
     if (!lines) return;
@@ -5481,6 +4880,12 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     } catch (err) {}
   }
 
+  // A box's opening classes go once its opening has played: re-attached by the virtual list (or opened again after switch-off) it must not replay it
+  function onBoxOpened(e) {
+    const b = e.target;
+    if (e.pseudoElement || !b || !b.classList || !b.classList.contains('sko-box')) return;
+    if (e.animationName === 'sko-open-t' || e.animationName === 'sko-arr-t') b.classList.remove('sko-new', 'sko-now', 'sko-arr');
+  }
   function attachDoc(d) {
     if (!d.head || !d.body) return;
     if (!d.getElementById('sko-style')) {
@@ -5494,6 +4899,8 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     observed.add(d);
     d.addEventListener('click', onLineClick);
     unhooks.push(() => { try { d.removeEventListener('click', onLineClick); } catch (e) {} });
+    d.addEventListener('animationend', onBoxOpened);
+    unhooks.push(() => { try { d.removeEventListener('animationend', onBoxOpened); } catch (e) {} });
     const mo = new MutationObserver(muts => { try { onMutations(d, muts); } catch (e) { console.warn('Spicy KO', e); } });
     mo.observe(d.body, { childList: true, subtree: true });
     observers.push(mo);
@@ -5506,13 +4913,18 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   function applyPrefsEl(c) {
     try {
       const gapOn = gapActive(), g = gapVals();
-      const sig = [S.sizeLv, S.gapOn ? 1 : 0, S.gapLv, gapOn ? 1 : 0, S.blurLv, S.brightLv, S.btnHover ? 1 : 0, offFlag ? 1 : 0].join();
+      const sig = [S.sizeLv, S.gapOn ? 1 : 0, S.gapLv, gapOn ? 1 : 0, S.blurLv, S.brightLv, offFlag ? 1 : 0].join();
       const st = c.style;
       const prev = prefSig.get(c);
       if (prev === sig && st.getPropertyValue('--sko-size') !== '') return; // The same value is already applied
       // If size/gap changed on a container that already has values, moves the translation glyphs from the old look to the new (a first value is immediate)
       const lay = s => s.split(',').slice(0, 4).join();
-      const flip = prev !== undefined && lay(prev) !== lay(sig) && st.getPropertyValue('--sko-size') !== '' ? flipStart(c) : null;
+      const moved = prev !== undefined && lay(prev) !== lay(sig) && st.getPropertyValue('--sko-size') !== '';
+      const flip = moved ? flipStart(c) : null;
+      // The line being sung stays where it is and the other rows glide, as when translation is switched (1.29.2; before, Spicy's re-centering a frame later moved all lyrics at once)
+      const batch = moved ? moveBegin() : null;
+      if (batch) moveCapture(c);
+      const holds = !!(batch && batch.get(c));
       prefSig.set(c, sig);
       const set = (k, v) => { if (st.getPropertyValue(k) !== v) st.setProperty(k, v); };
       set('--sko-size', String(SIZE_LV[S.sizeLv] / 100));
@@ -5525,9 +4937,9 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       set('--sko-bright-ls', String(BRIGHT_LV_LS[S.brightLv]));
       set('--sko-acap', String(BRIGHT_CAP[S.brightLv]));
       togAttr(c, 'data-sko-blur', S.blurLv > 0);
-      togAttr(c, 'data-sko-btnhover', S.btnHover);
       togAttr(c, 'data-sko-off', offFlag);
-      if (flip) flipPlay(flip);
+      moveEnd(batch);
+      if (flip) flipPlay(flip, holds);
     } catch (e) {}
   }
   // On a size/gap change the value (layout) changes at once and motion is shown only with GPU transforms; changing the value every frame reruns style, layout and Spicy's line-height measuring for the whole lyrics and stutters in real Spotify.
@@ -5540,7 +4952,11 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     c.querySelectorAll('.LyricsContent .line > .sko-box[data-ko]:not(.sko-wait)').forEach(box => {
       const br = box.getBoundingClientRect();
       if (!br.height || br.bottom < 0 || br.top > vh) return; // Only what is visible on screen
-      out.push({ box, fs: parseFloat(win.getComputedStyle(box).fontSize), dy: br.top - box.parentElement.getBoundingClientRect().top });
+      // Changed again while still moving: start from the look of this moment, not from the end of the last move
+      let k = 1, ty = 0;
+      const tf = win.getComputedStyle(box, '::after').transform;
+      if (tf && tf !== 'none') { const m = /^matrix\(([^)]+)\)/.exec(tf); if (m) { const v = m[1].split(',').map(Number); k = v[0] || 1; ty = v[5] || 0; } }
+      out.push({ box, fs: parseFloat(win.getComputedStyle(box).fontSize) * k, dy: br.top - box.parentElement.getBoundingClientRect().top + ty });
     });
     if (win.KeyframeEffect && 'composite' in win.KeyframeEffect.prototype) {
       c.querySelectorAll('.LyricsContent .line').forEach(l => {
@@ -5568,8 +4984,8 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     rows.forEach(r => mo.observe(r.w, { attributes: true, attributeFilter: ['style'] }));
     setTimeout(() => mo.disconnect(), 300);
   }
-  function flipPlay({ win, out, rows }) {
-    flipRows(win, rows);
+  function flipPlay({ win, out, rows }, holds) {
+    if (!holds) flipRows(win, rows); // Only when the rows can't be held (a scroll is running)
     out.forEach(({ box, fs, dy }) => {
       try {
         if (!box.isConnected || typeof box.animate !== 'function') return;
@@ -5591,21 +5007,65 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   }
   // When the list is redrawn whole (song change, fullscreen ↔ sidebar): Spicy uses a GPU layer per original word, so with many new lines the original shows late (about 0.17s after lyrics start showing in the real sidebar).
   // The translation glyphs are drawn with the line and would show before the original, so they stay transparent for HOLD_MS after the lyrics show, then fade in
-  const HOLD_MS = 100; // 1.26.0: 350 → 100. Spicy 6.5 shows the original at once; the translation follows at the pace of its romanization row (0.1s, then 0.35s)
+  const HOLD_MS = 150; // 1.26.0: 350 → 100, 1.28.1: 100 → 0 (the translation showed before the original in the real Spotify), 1.28.2: 150. Where the browser can say when the original was really painted (Element Timing, 1.28.3) the hold ends then instead; this fixed wait is the fallback
+  const HOLD_ET_MAX_MS = 250; // With Element Timing: the longest wait after the lyrics show when no paint report arrives (e.g. everything was already painted)
   const holdTimers = new WeakMap();
+  const holdWatch = new WeakMap(); // lyrics container -> { stop }: the paint watch of the hold running now
+  // Tells the browser to report when the first few lines of the original are painted (elementtiming attribute on the line and its first words / letters). Returns a stop function, or null where Element Timing isn't available
+  function watchOriginalPaint(c, onPaint) {
+    const win = c.ownerDocument.defaultView;
+    try {
+      if (!win || !win.PerformanceObserver || !(win.PerformanceObserver.supportedEntryTypes || []).includes('element')) return null;
+      const ID = 'sko-orig', tagged = [];
+      const since = win.performance.now(); // A report counts only when the paint it tells of came after the elements were tagged (below)
+      let po = null, done = false;
+      const stop = () => {
+        done = true;
+        try { if (po) po.disconnect(); } catch (e) {}
+        tagged.forEach(e => { try { e.removeAttribute('elementtiming'); } catch (err) {} });
+      };
+      po = new win.PerformanceObserver(list => {
+        if (done) return;
+        if (list.getEntries().some(e => e.identifier === ID && e.startTime >= since)) { stop(); onPaint(); }
+      });
+      // Not buffered (1.28.7): a buffered observer is handed the reports of every earlier redraw at once (their elements are long gone), which ended the hold within a few ms, before the new original was painted (1.28.3-1.28.6)
+      po.observe({ type: 'element' });
+      c.querySelectorAll('.LyricsContent .line:not(.musical-line)').forEach((l, i) => {
+        if (i >= 4) return;
+        [l, ...Array.from(l.querySelectorAll('.word, .letter')).slice(0, 6)].forEach(e => {
+          if (e.closest('.sko-box') || e.hasAttribute('elementtiming')) return;
+          e.setAttribute('elementtiming', ID);
+          tagged.push(e);
+        });
+      });
+      return stop;
+    } catch (e) { return null; }
+  }
   function holdFresh(c) {
     clearTimeout(holdTimers.get(c));
+    const prevWatch = holdWatch.get(c);
+    if (prevWatch) { prevWatch(); holdWatch.delete(c); }
     togAttr(c, 'data-sko-hold', true);
     const t0 = Date.now();
-    let shownAt = 0;
+    let shownAt = 0, painted = false;
+    const release = () => {
+      clearTimeout(holdTimers.get(c)); holdTimers.delete(c);
+      const w = holdWatch.get(c); if (w) { w(); holdWatch.delete(c); }
+      togAttr(c, 'data-sko-hold', false); togAttr(c, 'data-sko-rel', true); setTimeout(() => togAttr(c, 'data-sko-rel', false), 450);
+    };
+    // The original's own paint ends the hold (it can come while Spicy's loading screen is still up; CSS keeps the translation hidden then)
+    const stopWatch = watchOriginalPaint(c, () => { painted = true; if (c.isConnected) release(); });
+    if (stopWatch) holdWatch.set(c, stopWatch);
+    const limit = stopWatch ? HOLD_ET_MAX_MS : HOLD_MS;
     const step = () => {
-      if (!c.isConnected) { holdTimers.delete(c); return; }
+      if (!c.isConnected) { holdTimers.delete(c); const w = holdWatch.get(c); if (w) { w(); holdWatch.delete(c); } return; }
+      if (painted) return;
       const lc = c.querySelector('.LyricsContent');
       const hidden = (lc && lc.classList.contains('HiddenTransitioned')) || !!c.querySelector('.LyricsSkeleton.active, .loaderContainer.active');
       const now = Date.now();
       if (hidden) shownAt = 0; else if (!shownAt) shownAt = now;
-      // Released HOLD_MS after the lyrics show, or after 5 seconds even if loading doesn't finish
-      if ((shownAt && now - shownAt >= HOLD_MS) || now - t0 > 5000) { togAttr(c, 'data-sko-hold', false); holdTimers.delete(c); return; }
+      // Released when the original is painted; else a moment after the lyrics show (limit), or after 5 seconds even if loading doesn't finish
+      if ((shownAt && now - shownAt >= limit) || now - t0 > 5000) { release(); return; }
       holdTimers.set(c, setTimeout(step, 25));
     };
     step();
@@ -5613,8 +5073,6 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   function applyPrefs() { docs().forEach(applyPrefsDoc); queueMetrics(); }
   // Whether gap widening applies: it is on and an engine that can translate exists (a fresh install without one keeps Spicy's gap)
   const gapActive = () => S.gapOn && usableEngines().length > 0;
-  // A view with translation off in settings: the sidebar (NPV) card or PiP
-  const hiddenView = el => !!(el && ((!S.npv && el.closest && el.closest('#SpicyLyricsNPVCard')) || (!S.pip && el.ownerDocument && el.ownerDocument !== document)));
 
   const posDone = new WeakSet();
   // New PiP (Spicy's bottom player dock): Spicy writes how far the transport row has risen (0..1, --DockLift) on the dock Header every frame; it is copied onto the lyrics area so notices rise with the dock instead of being covered
@@ -5625,7 +5083,52 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   const vcBtnOf = new WeakMap(); // page -> its toggle in the view controls
   const vcWatched = new WeakSet();
   let vcSeq = 0;
-  const VC_BODY = (ICON_SVG_SM.match(/<g[^>]*>([\s\S]*)<\/g>/) || [])[1] || '';
+  // Every translate button (Spicy's rows, sidebar card, floating): press = translation on / off, Shift + press = settings, hover = its name (1.31.0)
+  function wireToggle(b) {
+    b.addEventListener('click', e => {
+      e.preventDefault(); e.stopPropagation();
+      hideTip();
+      if (!e.shiftKey) { onToggle(); return; }
+      if (panel && panel.isConnected) { closeSettings(); return; }
+      openSettings();
+      if (b.ownerDocument !== document) { try { window.focus(); } catch (x) {} } // Pressed in PiP: the panel opens in the main window
+    });
+    // Keeps the press from reaching Spicy's PiP / lyrics handlers underneath (a drag or seek started there can swallow the click)
+    ['pointerdown', 'mousedown'].forEach(t => b.addEventListener(t, e => { e.stopPropagation(); hideTip(); if (e.shiftKey && t === 'mousedown') e.preventDefault(); })); // Shift + press would select text
+    b.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') showTip(b); });
+    b.addEventListener('pointerleave', hideTip);
+    b.addEventListener('focus', () => { try { if (b.matches(':focus-visible')) showTip(b); } catch (e) {} });
+    b.addEventListener('blur', hideTip);
+  }
+  // Drawn here instead of with Spicetify.Tippy: that one always lands in the main window's body (not in PiP). Same look and delay as Spicy's own
+  // Where floating parts go: with one element in browser fullscreen nothing outside it is painted
+  const topHost = d => { const f = d.fullscreenElement; return f && f !== d.documentElement && f !== d.body ? f : d.body; };
+  let tip = null, tipT = 0, tipW = 0;
+  function hideTip() { clearTimeout(tipT); clearInterval(tipW); if (tip) { tip.remove(); tip = null; } }
+  function showTip(b) {
+    hideTip();
+    tipT = setTimeout(() => {
+      if (!b.isConnected || b.hidden) return;
+      const d = b.ownerDocument, win = d.defaultView;
+      const name = d.createElement('div'), sub = d.createElement('div');
+      tip = d.createElement('div');
+      tip.className = 'sko-tip'; tip.setAttribute('aria-hidden', 'true'); // Screen readers have the button's label
+      sub.className = 'sko-tip-s'; sub.textContent = ut('Shift + click: settings');
+      tip.append(name, sub);
+      const place = () => {
+        const t = b.getAttribute('aria-label') || '';
+        if (name.textContent !== t) name.textContent = t;
+        const r = b.getBoundingClientRect(), w = tip.offsetWidth, hh = tip.offsetHeight;
+        const y = r.top - hh - 8 >= 8 ? r.top - hh - 8 : r.bottom + 8;
+        tip.style.left = `${Math.round(Math.max(8, Math.min(win.innerWidth - w - 8, r.left + r.width / 2 - w / 2)))}px`;
+        tip.style.top = `${Math.round(y)}px`;
+      };
+      topHost(d).append(tip);
+      place();
+      // Spicy can redraw its buttons under a still mouse: no leave event comes then
+      tipW = setInterval(() => { if (!b.isConnected || b.hidden || !b.matches('button:hover, button:focus-visible')) hideTip(); else place(); }, 250); // "button": in a quirks mode document (PiP can be one) a bare :hover only matches links
+    }, 200);
+  }
   function vcButton(d, page) {
     let b = vcBtnOf.get(page);
     if (b && b.ownerDocument === d) return b;
@@ -5634,12 +5137,47 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     b.id = 'SkoTranslateToggle';
     b.className = 'ViewControl ViewToggle sko-vc';
     const mask = 'sko-vcm' + (++vcSeq);
-    b.innerHTML = `<svg class="sko-vg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${VC_BODY}</svg>`
-      + `<svg class="SL_KnockoutDisc sko-kd" viewBox="0 0 48 48" aria-hidden="true"><mask id="${mask}" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="48"><rect width="48" height="48" fill="#fff"/><g transform="translate(12 12)" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${VC_BODY}</g></mask><circle cx="24" cy="24" r="24" fill="#fff" mask="url(#${mask})"/></svg>`;
-    b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); onToggle(); });
-    ['pointerdown', 'mousedown'].forEach(t => b.addEventListener(t, e => e.stopPropagation()));
+    b.innerHTML = trIcon('class="sko-vg NoFill"')
+      + `<svg class="SL_KnockoutDisc sko-kd NoFill" viewBox="0 0 48 48" aria-hidden="true">${trKnock(mask)}</svg>`;
+    wireToggle(b);
     vcBtnOf.set(page, b);
     return b;
+  }
+  // Sidebar card: one more round button in the card's button row. Its own element per card, seated by seatCc
+  const ccBtnOf = new WeakMap(); // card -> its toggle in the card's button row
+  const ccWatched = new WeakSet();
+  function cardButton(d, card) {
+    let b = ccBtnOf.get(card);
+    if (b && b.ownerDocument === d) return b;
+    b = d.createElement('button');
+    b.type = 'button';
+    b.id = 'SkoCardToggle';
+    b.className = 'CardControl sko-cc';
+    b.innerHTML = trIcon();
+    wireToggle(b);
+    ccBtnOf.set(card, b);
+    return b;
+  }
+  // First (leftmost) of Spicy's round buttons: in the card header and in the sidebar view (expanded card) alike
+  function seatCc(row, b) {
+    if (b.parentElement !== row || row.firstElementChild !== b) row.insertBefore(b, row.firstChild);
+  }
+  function watchCc(d, card, row) {
+    if (ccWatched.has(row)) return;
+    ccWatched.add(row);
+    try {
+      const reseat = () => { const b = ccBtnOf.get(card); if (b && row.isConnected && b.dataset.want === '1') seatCc(row, b); };
+      const V = d.defaultView;
+      new V.MutationObserver(reseat).observe(row, { childList: true });
+      new V.MutationObserver(reseat).observe(card, { attributes: true, attributeFilter: ['class'] }); // Expanded <-> collapsed moves the button
+    } catch (e) {}
+  }
+  // Fullscreen / Cinema View: Spicy's Lyrics / Queue switch (bottom corner capsule, QueueView.ts) is rebuilt with the view controls; the toggle gets a seat of its own after the romanization seat
+  const swRootOf = page => page && page.querySelector(':scope .ContentBox > .ViewSwitch');
+  function swSeat(root) {
+    let s = root.querySelector(':scope > .ViewSwitchSeat_Sko');
+    if (!s) { s = root.ownerDocument.createElement('div'); s.className = 'ViewSwitchSeat ViewSwitchSeat_Sko'; root.appendChild(s); }
+    return s;
   }
   // Right after Spicy's romanization toggle; when that is elsewhere (fullscreen seats it in the Lyrics / Queue switch), before Settings / Close
   function seatVc(row, b) {
@@ -5652,7 +5190,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     if (vcWatched.has(row)) return;
     vcWatched.add(row);
     try {
-      new d.defaultView.MutationObserver(() => { const b = vcBtnOf.get(page); if (b && row.isConnected && b.dataset.want === '1') seatVc(row, b); })
+      new d.defaultView.MutationObserver(() => { const b = vcBtnOf.get(page); if (b && row.isConnected && b.dataset.want === '1' && !swRootOf(page)) seatVc(row, b); })
         .observe(row, { childList: true });
     } catch (e) {}
   }
@@ -5670,6 +5208,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     copy();
   }
   function ensureUi() {
+    queuePlace(); // The lyrics may have moved into or out of the sidebar
     // The translating indicator stays until translation finishes and is fully drawn (not shown for songs with nothing to translate, since translation doesn't start)
     const busy = !!(enabled && runs.has(trackUri()) && kind !== 'korean');
     // The translate button shows only for songs with lines to translate (hidden for pure Korean songs)
@@ -5682,39 +5221,60 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         try { syncDockLift(d, c); } catch (e) {}
         const page = c.closest('#SpicyLyricsPage');
         const shownOn = enabled && songOffUri !== curUri;
-        const btnLabel = S.ui === 'en' ? `Turn ${shownOn ? 'off' : 'on'} ${LI().name} translation` : LI().ko + (shownOn ? ' 번역 끄기' : ' 번역 켜기');
-        const btnWanted = showBtn && !hiddenView(c) && S.btnMode !== 2;
-        // Spicy 6.5+ view controls (not in the sidebar card): the toggle sits in that row; the floating button isn't used
-        const vcRow = page && !c.closest('#SpicyLyricsNPVCard') && !page.classList.contains('CardMode') ? page.querySelector('.ViewControls') : null;
-        if (vcRow) {
+        const ln = langName(S.lang);
+        const btnLabel = S.ui === 'ko' ? ln + (shownOn ? ' 번역 끄기' : ' 번역 켜기') : S.ui === 'ja' ? `${ln}への翻訳を${shownOn ? 'オフ' : 'オン'}にする` : S.ui === 'es' ? `${shownOn ? 'Desactivar' : 'Activar'} traducción al ${ln}` : S.ui === 'pt-BR' ? `${shownOn ? 'Desligar' : 'Ligar'} tradução para ${ln}` : `Turn ${shownOn ? 'off' : 'on'} ${ln} translation`;
+        const btnWanted = showBtn;
+        // Spicy 6.5+: the toggle takes a seat in Spicy's own controls and the floating button isn't used. Where: the Lyrics / Queue switch (fullscreen, Cinema View) at its far end, the sidebar card's round buttons, else the view controls row (page, PiP)
+        const card = c.closest('#SpicyLyricsNPVCard');
+        const swRoot = page && !card ? swRootOf(page) : null;
+        const ccRow = card ? card.querySelector('.CardControls') : null;
+        const vcRow = page && !card && !page.classList.contains('CardMode') ? page.querySelector('.ViewControls') : null;
+        const home = swRoot ? 'sw' : ccRow ? 'cc' : vcRow ? 'vc' : '';
+        const vb0 = page ? vcBtnOf.get(page) : null;
+        if (home === 'sw' || home === 'vc') {
           const vb = vcButton(d, page);
           vb.dataset.want = btnWanted ? '1' : '0';
           vb.hidden = !btnWanted;
           vb.setAttribute('aria-pressed', String(shownOn));
           vb.setAttribute('aria-label', btnLabel);
-          if (btnWanted) seatVc(vcRow, vb);
-          watchVc(d, page, vcRow);
-        } else if (page) { const vb = vcBtnOf.get(page); if (vb) { vb.dataset.want = '0'; vb.remove(); } }
+          if (home === 'sw') {
+            const seat = swSeat(swRoot);
+            seat.classList.toggle('sko-open', btnWanted);
+            if (vb.parentElement !== seat) seat.appendChild(vb);
+          } else {
+            if (btnWanted) seatVc(vcRow, vb);
+            else if (vb.parentElement && vb.parentElement.classList.contains('ViewSwitchSeat_Sko')) vb.remove();
+            watchVc(d, page, vcRow);
+          }
+        } else if (vb0) { vb0.dataset.want = '0'; vb0.remove(); }
+        if (home !== 'sw' && page && !card) { const s0 = swRootOf(page); const os = s0 && s0.querySelector(':scope > .ViewSwitchSeat_Sko'); if (os) os.classList.remove('sko-open'); }
+        const cb = card ? ccBtnOf.get(card) : null;
+        if (home === 'cc') {
+          const b2 = cardButton(d, card);
+          b2.dataset.want = btnWanted ? '1' : '0';
+          b2.hidden = !btnWanted;
+          b2.classList.toggle('on', shownOn);
+          b2.setAttribute('aria-pressed', String(shownOn));
+          b2.setAttribute('aria-label', btnLabel);
+          if (btnWanted) { seatCc(ccRow, b2); watchCc(d, card, ccRow); }
+        } else if (cb) { cb.dataset.want = '0'; cb.remove(); }
         const host = (d !== document && page && page.classList.contains('Exp_PopupDock') && c.closest('.ContentBox')) || c;
         let btn = btnOf.get(c) || c.querySelector(':scope > .sko-btn');
         if (!btn) {
           btn = d.createElement('button');
           btn.className = 'sko-btn';
           btn.type = 'button';
-          btn.innerHTML = ICON_SVG;
-          btn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); onToggle(); });
-          // Keeps the press from reaching Spicy's PiP / lyrics handlers underneath (a drag or seek started there can swallow the click)
-          ['pointerdown', 'mousedown'].forEach(t => btn.addEventListener(t, e => e.stopPropagation()));
+          btn.innerHTML = trIcon();
+          wireToggle(btn);
           btnOf.set(c, btn);
         }
         if (btn.parentElement !== host) host.appendChild(btn);
         if (host !== c) host.querySelectorAll(':scope > .sko-btn').forEach(b => { if (b !== btn) b.remove(); }); // A button left by a lyrics area Spicy has replaced
-        btn.classList.toggle('sko-hov', host !== c && !!S.btnHover); // "Only on mouse over" for the button outside the lyrics area
         btn.classList.toggle('on', shownOn);
         btn.setAttribute('aria-pressed', String(shownOn));
-        btn.setAttribute('aria-label', btnLabel); // No title is used so that no text pops up on mouse hover
-        btn.hidden = !btnWanted || !!vcRow; // In Spicy's view controls the floating one is not shown
-        const wantSt = busy && !hiddenView(c);
+        btn.setAttribute('aria-label', btnLabel); // Shown on hover by wireToggle
+        btn.hidden = !btnWanted || !!home; // Seated in Spicy's own controls: the floating one is not shown
+        const wantSt = busy;
         let st = c.querySelector(':scope > .sko-status');
         if (wantSt && !st) {
           st = d.createElement('div');
@@ -5726,7 +5286,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         if (st && wantSt) { const lab = st.firstElementChild, lt = ut('Translating'); if (lab && lab.textContent !== lt) lab.textContent = lt; }
         if (st && wantSt) { const p = st.querySelector('.sko-prog'); const t = progressText(trackUri()); if (p && p.textContent !== t) p.textContent = t; }
         // On failure, briefly tells in the lyrics view too (details in the status line at the bottom of the settings window)
-        const wantNote = !busy && failNote && failNote.uri === trackUri() && failNote.until > Date.now() && enabled && !hiddenView(c);
+        const wantNote = !busy && failNote && failNote.uri === trackUri() && failNote.until > Date.now() && enabled;
         let nt = c.querySelector(':scope > .sko-note');
         if (wantNote) {
           if (!nt) {
@@ -5743,7 +5303,6 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   }
   // Progress next to the translating indicator (translated / to translate)
   function progressText(uri) {
-    if (!S.progress) return ''; // When turned off in settings
     const r = runs.get(uri);
     if (!r || !r.total || r.total < 2) return '';
     return `${Math.min(r.done.size, r.total)}/${r.total}`;
@@ -5817,10 +5376,10 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   const sumReqs = e => e.reqs.reduce((a, r) => ({ tin: a.tin + (r.tin || 0), tout: a.tout + (r.tout || 0), est: a.est || !!r.est, ms: a.ms + (r.ms || 0), att: a.att + (r.att || 1) }), { tin: 0, tout: 0, est: false, ms: 0, att: 0 });
   const lastModelOf = e => { const r = e.reqs.slice().reverse().find(x => x.model); return r ? r.model : ''; };
   // Language name as stored in a log entry (English name) → shown in the UI language
-  const langLabelOf = name => { const k = Object.keys(LANG_INFO).find(x => LANG_INFO[x].name === name); return k ? (S.ui === 'ko' ? LANG_INFO[k].ko : name) : name; };
+  const langLabelOf = name => { const k = Object.keys(LANG_INFO).find(x => LANG_INFO[x].name === name); return k ? langName(k) : name; };
   const kTok = n => (n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n || 0));
-  // Plain-text report of an entry (English labels), for pasting when asking for help; withRaw adds the AI's raw responses
-  function logReport(e, withRaw, all) {
+  // Plain-text report of an entry (English labels), for pasting when asking for help
+  function logReport(e, all) {
     const sm = sumReqs(e), m = lastModelOf(e);
     const out = [
       `${e.title || '?'}${e.artist ? ' — ' + e.artist : ''}  [${new Date(e.time).toLocaleString()}]`,
@@ -5833,10 +5392,10 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     if (e.failed && e.failed.length) out.push(`Failed lines (${e.nfail}):`, ...e.failed.map(l => `  - "${l.src}" — ${l.why}${l.tries ? `, asked ${l.tries}x` : ''}${l.ai ? `, AI sent: "${l.ai}"` : ''}`));
     if (e.changed && e.changed.length) out.push('Lines changed by cleanup (AI sent → shown):', ...e.changed.map(l => `  - "${l.src}": ${l.ai} → ${l.shown}`));
     if (all && e.lines && e.lines.length) out.push('All lines (original / AI sent / shown):', ...e.lines.map(l => `${l[0]}\n  AI: ${l[2] || l[1] || '-'}\n  Shown: ${l[1] || '-'}`));
-    if (withRaw) e.reqs.forEach((r, i) => { if (r.raw) out.push(`--- AI response of request ${i + 1} ---`, r.raw); });
     return out.join('\n');
   }
   function openRunLog() {
+    closeSettings(); // The panel would lie over the window
     const two = n => String(n).padStart(2, '0');
     const clock = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
     const CHIP = { ok: ['Done', 'ok'], partial: ['Partly failed', 'warn'], fail: ['Failed', 'bad'], cancelled: ['Cancelled', ''], running: ['Running', ''] };
@@ -5848,7 +5407,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       const info = (k, v) => h('span', null, h('span', { class: 'sko-lg-k' }, ut(k) + ' '), v);
       const body = h('div', { class: 'sko-lg-body' },
         h('div', { class: 'sko-lg-meta' }, info('Version', e.ver), ' · ', info('Style', ut(styleName(e.style) || e.style || '-')), ' · ', info('Model', m ? modelLabel(m) : '-'), ' · ', info('Language', langLabelOf(e.lang))),
-        h('div', { class: 'sko-lg-meta' }, info('Requests', `${e.reqs.length}`), ' · ', info('Tokens', `${kx('in', '입력')} ${kTok(sm.tin)} / ${kx('out', '출력')} ${kTok(sm.tout)}${sm.est ? ' ' + ut('(estimated)') : ''}`), ' · ', info('Time', `${(sm.ms / 1000).toFixed(1)} s`),
+        h('div', { class: 'sko-lg-meta' }, info('Requests', `${e.reqs.length}`), ' · ', info('Tokens', `${kx('in', '입력', { ja: '入力', es: 'entrada', 'pt-BR': 'entrada' })} ${kTok(sm.tin)} / ${kx('out', '출력', { ja: '出力', es: 'salida', 'pt-BR': 'saída' })} ${kTok(sm.tout)}${sm.est ? ' ' + ut('(estimated)') : ''}`), ' · ', info('Time', `${(sm.ms / 1000).toFixed(1)} s`),
           e.kind === 'translate' ? h('span', null, ' · ', info('Lines', `${e.done}/${e.todo}`)) : null),
         ...e.reqs.map((r, i) => h('div', { class: 'sko-lg-req' + (r.ok ? '' : ' bad') },
           `${i + 1}. ${ut(KIND[r.kind] || r.kind)}${r.round ? ' · ' + ut(`retry ${r.round}`) : ''} · ${ut(`${r.n} ${pl(r.n, 'line', 'lines')}`)} · ${((r.ms || 0) / 1000).toFixed(1)} s · ${kTok(r.tin)}/${kTok(r.tout)}${r.est ? '~' : ''}${r.ok ? '' : ' · ' + ut(r.err)}`)),
@@ -5863,9 +5422,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         e.lines && e.lines.length ? h('details', { class: 'sko-lg-sec' }, h('summary', { class: 'sko-lg-h' }, ut('All lyrics and translations') + ` (${e.lines.length})`),
           h('div', { class: 'sko-lg-all' }, ...e.lines.map(l => h('div', { class: 'sko-log-ln' + (l[2] ? ' diff' : '') }, h('div', { class: 'sko-log-src' }, l[0]),
             h('div', null, l[1] || h('span', { class: 'sko-log-why' }, ut('(no translation)'))), l[2] ? h('div', { class: 'sko-log-ai' }, ut('AI sent:') + ' ' + l[2]) : null)))) : null,
-        e.reqs.some(r => r.raw) ? h('details', { class: 'sko-lg-sec' }, h('summary', { class: 'sko-lg-h' }, ut('AI original responses')),
-          ...e.reqs.map((r, i) => r.raw ? h('pre', { class: 'sko-lg-raw' }, `#${i + 1}\n${r.raw}`) : null)) : null,
-        h('div', { class: 'sko-log-foot' }, e.lines && e.lines.length ? h('button', { class: 'sko-b', type: 'button', onclick: () => copyOf(logReport(e, true, true)) }, ut('Copy with all lines')) : null, h('button', { class: 'sko-b', type: 'button', onclick: () => copyOf(logReport(e, true)) }, ut('Copy this one'))));
+        h('div', { class: 'sko-log-foot' }, e.lines && e.lines.length ? h('button', { class: 'sko-b', type: 'button', onclick: () => copyOf(logReport(e, true)) }, ut('Copy with all lines')) : null, h('button', { class: 'sko-b', type: 'button', onclick: () => copyOf(logReport(e)) }, ut('Copy this one'))));
       return h('details', { class: 'sko-lge' },
         h('summary', null, h('span', { class: 'sko-lg-t' }, clock(e.time)), h('span', { class: 'sko-lg-s' }, [e.title, e.artist].filter(Boolean).join(' — ') || ut('Unknown song')),
           h('span', { class: 'sko-lg-chip ' + chip[1] }, ut(chip[0])), h('span', { class: 'sko-lg-meta' }, `${styleName(e.style) ? ut(styleName(e.style)) : ''}${m ? ' · ' + modelLabel(m) : ''} · ${kTok(sm.tin)}/${kTok(sm.tout)}${sm.est ? '~' : ''}`)),
@@ -5873,7 +5430,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     };
     runLog.forEach(e => list.append(rowOf(e)));
     if (!runLog.length) list.append(h('div', { class: 'sko-log-empty' }, ut('No translations recorded yet')));
-    const copy5 = h('button', { class: 'sko-b', type: 'button', onclick: () => copyOf(`Spicy Lyrics Translate ${VERSION}\n\n` + runLog.slice(0, 5).map(e => logReport(e, e.status !== 'ok')).join('\n\n====\n\n')) }, ut('Copy last 5'));
+    const copy5 = h('button', { class: 'sko-b', type: 'button', onclick: () => copyOf(`Spicy Lyrics Translate ${VERSION}\n\n` + runLog.slice(0, 5).map(e => logReport(e)).join('\n\n====\n\n')) }, ut('Copy last 5'));
     // Whole-song lyrics (every line, Korean-only included) of each logged song as a file the comparison tool can read as its song source
     const saveLy = h('button', { class: 'sko-b', type: 'button', onclick: async () => {
       const seen = new Set(), songs = [];
@@ -6096,6 +5653,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         if (score < best) { best = score; anchor = row; }
       });
       if (!anchor) return;
+      anchor.h = anchor.l.offsetHeight;
       // What follows the list (credits): only if on screen now
       const tail = [];
       c.querySelectorAll('.LyricsContent ' + SCROLL_SEL + ' > *').forEach(el => {
@@ -6142,6 +5700,25 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     const canAdd = !!(win.KeyframeEffect && 'composite' in win.KeyframeEffect.prototype); // only for what follows the list (below)
     let until = Date.now() + 320, stopped = false;
     const slide = (el, from) => { try { el.animate([{ transform: `translateY(${from.toFixed(2)}px)` }, { transform: 'translateY(0px)' }], { duration: GLIDE_MS, easing: GLIDE_EASE, composite: 'add' }); } catch (e) {} };
+    // Spicy aims at the active line again one frame later (_scrollToIndexWithRetry), unless the scroll moved meanwhile. When its first aim was already the held place there was nothing to correct,
+    // so the second one (centering the line at its new height) painted a jump of half the height change (1.29.1: seen with Spicy's own gap). It is undone in the same frame, before painting.
+    // Only that exact move is undone: an instant scroll, the same active line, the size of half its height change; anything else is the user's or Spicy's own scroll
+    const h0 = anchor.h;
+    let held = 0;
+    const holdOn = () => {
+      if (held) return;
+      held = Date.now() + 90;
+      const check = () => {
+        if (Date.now() > held || !anchor.l.isConnected || !anchor.l.classList.contains('Active') || moveBatch || (moveJobs.get(c) && moveJobs.get(c) !== job)) return;
+        const off = sc.scrollTop - job.top;
+        if (Math.abs(off) > 1.5) {
+          if (sc.classList.contains('InstantScroll') && Math.abs(Math.abs(off) - Math.abs(anchor.l.offsetHeight - h0) / 2) <= 2) { sc.scrollTop = job.top; seen.self = sc.scrollTop; }
+          return;
+        }
+        win.requestAnimationFrame(check);
+      };
+      win.requestAnimationFrame(check);
+    };
     const mo = new win.MutationObserver(() => {
       if (stopped) return;
       if (Date.now() > until || !anchor.w.isConnected) { job.stop(); return; }
@@ -6170,6 +5747,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         const shift = r.w.dataset.glide === '1' ? -dS : d - dS; // how far the row jumped on screen in this pass
         if (Math.abs(shift) >= 0.5 && r.l.isConnected) items.push({ el: r.l, from: -shift });
       });
+      holdOn();
       // What follows the list (credits; one or two elements): Spicy's ripple writes their translate, so they keep the additive transform
       if (!still && canAdd && tail.length) {
         const gliding = rows.some(r => r.w.dataset.glide === '1'); // Spicy glides what follows the list itself then
@@ -6189,7 +5767,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     rows.forEach(r => { try { mo.observe(r.w, { attributes: true, attributeFilter: ['style'] }); } catch (e) {} });
   }
 
-  // Translation off is applied with the container's data-sko-off (CSS also hides boxes arriving late)
+  // Translation off is the container's data-sko-off: the boxes stay in their lines and collapse (CSS), so switching on just opens them again (1.28.0, like Spicy's romanization row)
   function setOffAttr(off) {
     offFlag = off;
     docs().forEach(applyPrefsDoc);
@@ -6214,7 +5792,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
           if (b.classList.contains('sko-out')) { if (!fade) todo.push({ b, gone: true }); return; }
           willMove(line);
           let out = false;
-          if (!still && b.dataset.ko && line && !hiddenView(line)) { const r = b.getBoundingClientRect(); out = r.height > 0 && r.bottom > 0 && r.top < vh; }
+          if (!still && b.dataset.ko && line) { const r = b.getBoundingClientRect(); out = r.height > 0 && r.bottom > 0 && r.top < vh; }
           todo.push({ b, line, out });
         });
         todo.forEach(({ b, line, out, gone }) => {
@@ -6223,7 +5801,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
           else b.remove();
           any = true;
           // Even when only translation is removed (re-translation, deletion, off), lines continue as box-less lines so the gap doesn't suddenly narrow (CSS decides whether it shrinks: only with gap widening on and a usable engine)
-          if (line && line.classList.contains('line') && !hiddenView(line)) setPlain(line, true);
+          if (line && line.classList.contains('line')) setPlain(line, true);
         });
       });
     } finally { moveEnd(batch); }
@@ -6260,9 +5838,13 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     // A line without word/letter elements is sentence-synced (Line) or Static. Marked on the line itself, also for views where the container's data-lyrics-type isn't caught (sidebar etc.), to fix the translation brightness
     const ls = !el.querySelector('.word, .letter');
     if (el.classList.contains('sko-ls') !== ls) el.classList.toggle('sko-ls', ls);
-    const npvOff = hiddenView(el);
-    // With translation off the line gap stays (only the translation disappears); with sidebar translation off that card looks like original Spicy
-    if (!enabled || npvOff) { if (has) { willMove(el); has.remove(); } setPlain(el, !npvOff); return; }
+    // With translation off the line gap stays (only the translation disappears)
+    if (!enabled) {
+      if (has && has.classList.contains('sko-wait')) { willMove(el); has.remove(); }
+      else if (has && has.className !== 'sko-box') has.className = 'sko-box'; // Its opening classes go: they would play again when it opens (the open motion is then the transition)
+      setPlain(el, true);
+      return;
+    }
     const key = lineText(el);
     if (!key) { if (has) { willMove(el); has.remove(); } setPlain(el, true); return; }
     const ko = skipFiller(key) ? '' : lookup(key);
@@ -6298,7 +5880,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     }
     ensureMetrics(el);
     const box = el.ownerDocument.createElement('div');
-    box.className = isFresh(key) || Date.now() < openUntil ? 'sko-box sko-new' : 'sko-box'; // Just arrived, or translation was just switched on: opens from under its line
+    box.className = Date.now() < openUntil ? 'sko-box sko-new sko-now' : isFresh(key) ? 'sko-box sko-new' : 'sko-box'; // Translation just switched on (opens at once, like the boxes already there) or just arrived: opens from under its line
     box.dataset.src = key;
     setBoxText(box, shown);
     willMove(el);
@@ -6355,12 +5937,11 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   function syncCredits() {
     creditDone.forEach(n => { if (!n.isConnected) creditDone.delete(n); });
     if (!enabled || !KO()) { if (creditDone.size) restoreCredits(); return; } // Credits text is replaced only for Korean translation
-    docs().forEach(d => d.querySelectorAll('#SpicyLyricsPage .LyricsContent').forEach(c => {
-      const npvOff = hiddenView(c);
+    // Also where Spicy's "Pinned Credits" setting moves the rows (1.28.7): a layer beside .LyricsContent (.LyricsPinnedCredits), or in the popup one line in the player's timeline (.TimelineCredits)
+    docs().forEach(d => d.querySelectorAll('#SpicyLyricsPage :is(.LyricsContent, .LyricsPinnedCredits, .TimelineCredits)').forEach(c => {
       // Doesn't look inside lyric lines (.line): lots of text, not credits
       const tw = d.createTreeWalker(c, 5, { acceptNode: n => (n.nodeType === 1 ? (n.classList.contains('line') ? 2 : 3) : 1) });
       for (let n = tw.nextNode(); n; n = tw.nextNode()) {
-        if (npvOff) { const o = creditOrig.get(n); if (creditDone.has(n) && o != null) { n.data = o; creditDone.delete(n); } continue; }
         const t = creditText(n.data, n);
         if (t == null || t === n.data) continue;
         creditOrig.set(n, n.data);
@@ -6384,7 +5965,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       enabled, kind, status: status.text, others: otherTranslators(),
       device: (() => { const r = probeDevice(); let keys = ''; try { keys = Object.keys((Spicetify.Platform && Spicetify.Platform.ConnectAPI) || {}).slice(0, 40).join(','); } catch (e) {} return { here: r.here, src: r.src, connectKeys: keys }; })(),
       settings: {
-        order: S.order, on: S.on, style: S.style, review: S.review, retry: S.retry, skipFill: S.skipFill, npv: S.npv, pip: S.pip, btnMode: S.btnMode, onlyHere,
+        order: S.order, on: S.on, style: S.style, review: S.review, skipFill: S.skipFill, onlyHere,
         sizeLv: S.sizeLv, gapOn: S.gapOn, gapLv: S.gapLv, blurLv: S.blurLv, brightLv: S.brightLv,
         engines: S.custom.map(c => ({ id: c.id, type: c.type, svc: svcOf(c).id, model: c.model, keys: keysOf(c.id).length, ready: engineReady(c.id) }))
       },
@@ -6539,8 +6120,8 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         doneMsg = `Done (${engineText(rec.engine, rec.model)})${tail}`;
         setStatus(doneMsg, false);
         // B: after a first translation, a re-translation or several newly translated lines, polishes once more.
-        // Re-translation also reviews with review mode off; with the test prompt, review (which fixes with the existing rules) is skipped
-        refineId = (S.review || forceReview) && !S.promptTest ? refineEngine() : '';
+        // Re-translation also reviews with review mode off
+        refineId = (S.review || forceReview) ? refineEngine() : '';
         if (refineId && (restore || !old || result.size >= REFINE_MIN)) refineRec = rec;
         else if (refineId && leftoverPairs(rec).length) { refineRec = rec; refineLeft = true; } // Even if the full review is skipped because there are few lines, lines left in English are fixed
         if (remaining.length) { const t = tried.get(uri) || new Set(); remaining.forEach(x => t.add(x)); tried.set(uri, t); }
@@ -6604,7 +6185,6 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   function domKeys() {
     const out = [];
     mountedLines().forEach(el => {
-      if (hiddenView(el)) return;
       if (isStale(el)) return; // Lines of the previous song
       const k = lineText(el);
       if (k) out.push(k);
@@ -6614,7 +6194,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   // Whether a lyrics view exists to show the translation in (if not, the API isn't used)
   function wantedViews() {
     let n = 0;
-    docs().forEach(d => d.querySelectorAll('#SpicyLyricsPage .LyricsContainer').forEach(c => { if (!hiddenView(c)) n++; }));
+    docs().forEach(d => d.querySelectorAll('#SpicyLyricsPage .LyricsContainer').forEach(() => { n++; }));
     return n;
   }
 
@@ -6766,11 +6346,15 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     if (enabled) {
       pressedUri = trackUri(); autoChecked = trackUri();
       openUntil = Date.now() + 1200;
-      setOffAttr(false);
       skip.delete(trackUri()); tried.delete(trackUri());
       fastUntil = Date.now() + 10000;
-      ensureUi();
-      renderMounted(); // Already-read translations are shown right away, and lines without translation are matched to the same gap
+      const batch = moveBegin();
+      try {
+        docs().forEach(d => d.querySelectorAll('#SpicyLyricsPage .LyricsContainer').forEach(moveCapture)); // Before the attribute opens the boxes kept from the last switch-off
+        setOffAttr(false);
+        ensureUi();
+        renderMounted(); // Already-read translations are shown right away, and lines without translation are matched to the same gap
+      } finally { moveEnd(batch); }
       queueCredits();
       schedule(0);
     } else {
@@ -6779,10 +6363,9 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       openUntil = 0;
       const batch = moveBegin();
       try {
-        docs().forEach(d => d.querySelectorAll('#SpicyLyricsPage .LyricsContainer').forEach(moveCapture)); // Before the attribute hides the boxes
-        clearAll(true); // Before the attribute too: a box counts as on screen (and fades out) only while it still has its height
-        setOffAttr(true);
-        renderMounted(); // Removes only the translation and keeps the line gap
+        docs().forEach(d => d.querySelectorAll('#SpicyLyricsPage .LyricsContainer').forEach(moveCapture)); // Before the attribute collapses the boxes
+        setOffAttr(true); // The boxes stay and collapse (CSS), so switching on again just opens them
+        renderMounted(); // Lines become box-less for the gap; loading bars go
       } finally { moveEnd(batch); }
       restoreCredits();
       ensureUi();
@@ -6836,21 +6419,14 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     await job;
   }
 
-  // Export / import (API keys excluded)
-  async function buildExport(parts) {
-    const want = { tr: true, set: true, ...parts }; // Which parts go into the file (default: both)
+  // Export: the saved lyrics and translations only (1.36.0). Import: also reads older backups, which can hold settings
+  async function buildExport() {
     return {
       app: 'spicy-ko',
       version: 2,
-      lang: S.lang, // Translation language of this backup (Korean if absent)
+      lang: S.lang, // Translation language of the file (Korean if absent)
       exportedAt: new Date().toISOString(),
-      settings: !want.set ? undefined : {
-        ver: 4, order: S.order, on: S.on, custom: S.custom, style: S.style, npv: S.npv,
-        sizeLv: S.sizeLv, gapOn: S.gapOn, gapLv: S.gapLv, blurLv: S.blurLv, brightLv: S.brightLv, brightV: 2, progress: S.progress,
-        btnMode: S.btnMode, btnHover: S.btnHover, pip: S.pip, btnPip: S.btnPip, review: S.review, retry: S.retry, skipFill: S.skipFill,
-        nameSearch: S.nameSearch, info: S.info, start: S.start, savedShow: S.savedShow
-      },
-      translations: want.tr ? (await dbAll()).map(({ raw, ...r }) => r) : [] // AI responses (raw) stay out of backups
+      translations: (await dbAll()).map(({ raw, ...r }) => r) // AI responses (raw) of old records stay out
     };
   }
   // Export: the save dialog (showSaveFilePicker) if available, else the clipboard. <a download> shows a Chromium download bubble, so it isn't used. Returns 'file' | 'clip' | 'cancel' | 'fail'
@@ -6961,10 +6537,6 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   // Removing or redrawing the clicked element is done after that click handling finishes (so the settings window doesn't take it for an outside click and close)
   const later = fn => setTimeout(fn, 0);
   const imgUrl = u => { u = String(u || ''); return u.startsWith('spotify:image:') ? 'https://i.scdn.co/image/' + u.slice(14) : u; };
-  function coverUrl() {
-    const item = Spicetify.Player?.data?.item;
-    return imgUrl(item?.metadata?.image_url || item?.images?.[0]?.url || item?.album?.images?.[0]?.url);
-  }
   // Small cover for the saved lyrics list (kept when a song is translated and stored)
   function thumbUrl() {
     const item = Spicetify.Player?.data?.item;
@@ -7001,8 +6573,6 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   }
   // While an API key is typed, waits and applies once (no request goes out with a half-typed key)
   let keyTimer = 0;
-  const LS_TAB = 'spicy_ko2_tab';
-  const TABS = [['engine', 'Engines'], ['method', 'Translate'], ['display', 'Display'], ['store', 'Library']];
   // Why pressing the translate button doesn't translate (shown at the top of the settings window; the button itself does nothing, as on a fresh install)
   function engineProblem() {
     if (usableEngines().length) return '';
@@ -7026,7 +6596,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   function fmtDate(t) {
     const d = new Date(t);
     if (isNaN(d)) return '';
-    return S.ui === 'en' ? d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
+    return S.ui === 'ko' ? `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}` : d.toLocaleDateString(UI_LOC[S.ui], { year: 'numeric', month: 'short', day: 'numeric' });
   }
   // Short date for the list: today · yesterday · this year as month.day · otherwise year.month.day
   function shortDate(t) {
@@ -7037,7 +6607,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     if (diff === 0) return 'Today';
     if (diff === 1) return 'Yesterday';
     if (d.getFullYear() !== now.getFullYear()) return fmtDate(t);
-    return S.ui === 'en' ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : `${d.getMonth() + 1}.${pad2(d.getDate())}`;
+    return S.ui === 'ko' ? `${d.getMonth() + 1}.${pad2(d.getDate())}` : d.toLocaleDateString(UI_LOC[S.ui], { month: 'short', day: 'numeric' });
   }
   async function copyText(text) {
     try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch (e) {}
@@ -7157,8 +6727,9 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     return rec;
   }
 
+  // The settings panel (1.29.0): a column on the right over Spotify. A main screen, inner screens slide in over it
   function buildSettings() {
-    const root = h('div', { class: 'sko-set' });
+    const root = h('aside', { class: 'sko-set', role: 'dialog', tabindex: '-1', 'aria-label': SET_TITLE });
     // Keyboard or mouse: clicking a select counts as keyboard focus in Chromium, so the focus ring on selects shows only after a key press
     root.addEventListener('keydown', e => { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) root.classList.add('sko-kbd'); }, true);
     root.addEventListener('pointerdown', () => root.classList.remove('sko-kbd'), true);
@@ -7167,7 +6738,15 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     let engSyncers = []; // Refilled every time the engine list is redrawn
     const resync = () => syncers.concat(engSyncers).forEach(f => { try { f(); } catch (e) {} });
     const row = (name, sub, ctl, beta) => h('div', { class: 'sko-row' }, h('div', { class: 'sko-txt' }, h('div', { class: 'sko-name' }, name, beta ? h('span', { class: 'sko-beta', 'data-sko-raw': '' }, 'Beta') : null), h('div', { class: 'sko-sub' }, sub)), ctl);
-    const paneBox = h('div', { class: 'sko-panes' }); // Scroll area that holds the tab content (filled below)
+    const paneBox = h('div', { class: 'sko-panes' }); // Scroll area that holds the inner screens (filled below)
+    const mainPage = h('div', { class: 'sko-main' }); // Main screen
+    const hdBack = h('button', { class: 'sko-ib sko-hback', type: 'button', 'aria-label': 'Back', hidden: '' }, icon('left'));
+    const hdTitle = h('h1', { class: 'sko-ph' });
+    const hdAct = h('span', { class: 'sko-hact' }); // ⋯ of the current screen
+    const hdClose = h('button', { class: 'sko-ib sko-pclose', type: 'button', 'aria-label': 'Close' }, icon('close'));
+    hdClose.addEventListener('click', () => later(closeSettings));
+    const header = h('div', { class: 'sko-hd' }, hdBack, hdTitle, hdAct, hdClose);
+    let curPage = ''; // '' = main, else engine / method / store / etc
     // ⋯ menu item icons: the shared icon set (16px in menus)
     function menuIcon(kind) {
       const w = document.createElement('span');
@@ -7188,7 +6767,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); later(done); return; }
         if (e.key === 'Tab') { e.preventDefault(); (document.activeElement === no ? yes : no).focus(); }
       };
-      function done() { window.removeEventListener('keydown', onKey, true); back.remove(); try { if (prev && prev.isConnected) prev.focus({ preventScroll: true }); } catch (e) {} }
+      function done() { window.removeEventListener('keydown', onKey, true); back.remove(); try { if (prev && prev.isConnected) prev.focus({ preventScroll: true }); if (!root.contains(document.activeElement)) root.focus({ preventScroll: true }); } catch (e) {} } // The menu item that opened it is hidden by now: keep the keyboard inside the panel
       no.addEventListener('click', () => later(done));
       yes.addEventListener('click', () => later(() => { done(); onYes(); }));
       back.addEventListener('mousedown', e => { if (e.target === back) e.preventDefault(); });
@@ -7245,8 +6824,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     // ── Top notices ──
     const bannerTxt = h('div');
     const banner = h('div', { class: 'sko-banner', role: 'status' }, bannerTxt);
-    let curTab = '';
-    const syncBanner = () => { const p = engineProblem(); banner.hidden = !p || curTab === 'engine'; bannerTxt.textContent = p; };
+    const syncBanner = () => { const p = engineProblem(); banner.hidden = !p; bannerTxt.textContent = p; };
     syncers.push(syncBanner);
 
     // 1) Engine tab.
@@ -7375,12 +6953,10 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       engList.textContent = '';
       engSyncers = [];
       const full = S.custom.length >= MAX_AI && !S.gone.length;
-      const add = h('button', { class: 'sko-more sko-addeng', type: 'button', 'aria-label': 'Add engine' });
-      add.innerHTML = iconSvg('plus');
+      const add = h('button', { class: 'sko-addeng', type: 'button', 'aria-label': 'Add engine' }, icon('plus'), h('span', null, 'Add engine'));
       add.disabled = full;
       add.addEventListener('click', () => openEditor('new'));
-      // Title row like the Saved tab: title + one gray line on the left, a round + on the right
-      engList.append(h('div', { class: 'sko-h4row sko-ehead' }, h('div', { class: 'sko-lhd-t' }, h('h4', null, 'Translation engines'), h('div', { class: 'sko-hint sko-edesc' }, 'The top engine translates first. If it fails, the next one takes over.')), add));
+      engList.append(h('div', { class: 'sko-hint sko-edesc' }, 'The top engine translates first. If it fails, the next one takes over.'));
       const list = h('div', { class: 'sko-elist sko-group' });
       S.order.forEach((k, i) => {
         const info = engInfo(k);
@@ -7448,7 +7024,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         syncCard(); engSyncers.push(syncCard);
         engList.append(card);
       }
-      engList.append(list);
+      engList.append(list, add);
       if (edId && !editorBox.hidden) placeEditor(); // A redraw leaves an open edit window as is
       resync();
     }
@@ -7465,7 +7041,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     const devRow = h('div', { class: 'sko-row sko-dev' }, h('div', { class: 'sko-txt' }, h('div', { class: 'sko-name' }, 'Translate only when playing on this computer'), devSub), devSw);
 
     // Today's usage: the engine row has a status line, the edit area the details. Updates as translations come and go; rest time is recounted every few seconds
-    const fmtN = n => (S.ui === 'en' ? (n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K' : (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M') : n < 1000 ? String(n) : n < 10000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + '천' : (n / 10000).toFixed(1).replace(/\.0$/, '') + '만');
+    const fmtN = n => (S.ui !== 'ko' ? (n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K' : (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M') : n < 1000 ? String(n) : n < 10000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + '천' : (n / 10000).toFixed(1).replace(/\.0$/, '') + '만');
     const fmtT = t => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
     const KEY_ST = { ok: 'OK', get limit() { return kx('Limit exceeded', '한도 초과'); }, bad: 'Key error' };
     const coolOf = k => (cool[k] && cool[k].until > Date.now() ? cool[k] : null);
@@ -7549,7 +7125,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       engSyncers.forEach(f => { try { f(); } catch (e) {} });
       if (edUse && edUse.isConnected) fillUsage(edUse, edUseId);
     }
-    const onUsage = () => { if (root.isConnected && !panes.engine.hidden) renderUsage(); };
+    const onUsage = () => { if (root.isConnected && curPage === 'engine') renderUsage(); };
     usageListeners.add(onUsage);
     let usageShown = false;
     const usageTimer = setInterval(() => {
@@ -7557,12 +7133,14 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       if (!root.isConnected) { if (usageShown) { clearInterval(usageTimer); usageListeners.delete(onUsage); } return; }
       usageShown = true;
       try { syncQuality(); } catch (e) {} // Rest time ending / starting can change which engine is translating
-      if (!panes.engine.hidden && Object.keys(cool).some(k => cool[k].until > Date.now() - 6000)) renderUsage();
+      if (curPage === 'engine' && Object.keys(cool).some(k => cool[k].until > Date.now() - 6000)) renderUsage();
     }, 5000);
 
     // Add / edit AI engine (even the built-in Gemini can be switched to another service or deleted here).
     // While the edit window is up the settings behind can't be clicked or reached by keyboard
-    const bgInert = on => { [langNotice, banner, tabRow, paneBox, now].forEach(el => { try { if (el) el.inert = on; } catch (e) {} }); };
+    const bgInert = on => {
+      try { header.inert = on; mainPage.inert = on || !!curPage; paneBox.inert = on || !curPage; } catch (e) {}
+    };
     let edOpener = null; // The button that opened the edit window (focus is returned when closed)
     // Esc: if the edit window is up, closes only that (intercepted first so the Spotify settings window doesn't close too)
     const escKey = e => {
@@ -7589,14 +7167,22 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     editorBox.addEventListener('click', e => { if (bkOpen && e.target === editorBox) closeEditor(); });
     editorBox.addEventListener('mousedown', e => { if (e.target === editorBox) e.preventDefault(); }); // Even if the dark area is clicked, focus does not leave the window (Esc keeps working)
     // Clicking behind the window (the dark area) doesn't close it, so a half-typed key isn't lost; it closes via Close, ✕ or Esc.
-    // Frame: title + ✕ / scrolling content / bottom button row
-    function editWindow(title, bodyKids, footKids, titleNode, onDelete) {
-      const x = h('button', { class: 'sko-edx', type: 'button', 'aria-label': 'Close', title: 'Close' }, icon('close'));
+    // Frame: header / scrolling content / bottom button row. An inner screen with ‹ and ✕, or (dialog) a small window with its own ✕
+    function editWindow(title, bodyKids, footKids, titleNode, onDelete, dialog) {
+      const x = h('button', { class: 'sko-edx', type: 'button', 'aria-label': dialog ? 'Close' : 'Back' }, icon(dialog ? 'close' : 'left'));
       x.addEventListener('click', () => later(closeEditor));
       // Delete is in the ⋯ menu of the title row, like deleting a song's translation
       const more = onDelete ? moreMenu('More', [{ label: 'Delete engine', icon: 'trash', danger: true, confirm: 'Delete this engine?', yes: 'Delete', fn: onDelete }]).wrap : null;
+      const titleEl = h('div', { class: 'sko-edwin-t' }, titleNode || title);
+      let head;
+      if (dialog) head = [titleEl, more, x];
+      else {
+        const all = h('button', { class: 'sko-ib sko-pclose', type: 'button', 'aria-label': 'Close' }, icon('close'));
+        all.addEventListener('click', () => later(closeSettings));
+        head = [x, titleEl, more, all];
+      }
       return h('div', { class: 'sko-edwin', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-        h('div', { class: 'sko-edwin-h' }, h('div', { class: 'sko-edwin-t' }, titleNode || title), more, x),
+        h('div', { class: 'sko-edwin-h' }, ...head),
         h('div', { class: 'sko-edwin-b' }, ...bodyKids),
         h('div', { class: 'sko-edwin-f' }, ...footKids));
     }
@@ -8067,53 +7653,33 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       try { (cur ? editorBox.querySelector('.sko-key') : editorBox.querySelector('.sko-edwin-b select')).focus({ preventScroll: true }); } catch (e) {}
     }
 
-    // 2) Translation method tab.
-    // Style: all choices on the left, the chosen style's explanation and example in a fixed area on the right, so the same sentence can be compared in place while switching
+    // Translation style: the three main styles in one segmented control on the main screen
     const styleKeys = Object.keys(STYLES);
-    const ssubs = {};
-    const styleShort = k => (k === 'free' && !KO() ? LU().free || STYLE_INFO[k].short
-      : isShort(k) && !KO() ? 'Korean only for now. In this language it works the same as Context.' : STYLE_INFO[k].short);
-    // Example area: the source line big, the chosen style's translation under it (no description, no side-by-side list)
-    const demoBox = h('div', { class: 'sko-demo', 'aria-live': 'polite' });
-    function renderDemo() {
-      const d = styleDemo();
-      demoBox.textContent = '';
-      demoBox.append(h('div', { class: 'sko-dsrc', 'data-sko-raw': '' }, d.src.map(l => h('div', null, l))),
-        h('div', { class: 'sko-dt', 'data-sko-raw': '' }, (d.rows[baseStyle(S.style)] || d.rows.free).map(l => h('div', null, l))));
-    }
-    renderDemo();
-    const exBox = h('div', { class: 'sko-exfix' }, demoBox);
-    const styleBox = h('div', { class: 'sko-styles', role: 'radiogroup', 'aria-label': 'Translation style' });
-    const styleDesc = h('div', { class: 'sko-stydesc' }); // One line under the style buttons: what the chosen style does
+    const styleInd = h('i', { class: 'sko-ind', 'aria-hidden': 'true' });
+    const styleBox = h('div', { class: 'sko-styles', role: 'radiogroup', 'aria-label': 'Translation style' }, styleInd);
     const styleCards = styleKeys.map(k => {
-      const ssub = h('div', { class: 'sko-ssub' }, styleShort(k));
-      ssubs[k] = ssub;
-      const card = h('div', { class: 'sko-style', role: 'radio', 'data-k': k },
-        h('span', { class: 'sko-radio', 'aria-hidden': 'true' }),
-        h('div', { class: 'sko-stxt' }, h('div', { class: 'sko-sname' }, STYLES[k], k === 'context' ? h('span', { class: 'sko-def' }, ' · default') : null), ssub));
+      const card = h('div', { class: 'sko-style', role: 'radio', 'data-k': k }, h('div', { class: 'sko-sname' }, STYLES[k]));
       return { k, card };
     });
     function syncStyles() {
-      styleCards.forEach(({ k, card }) => {
+      const at = styleKeys.indexOf(S.style);
+      styleCards.forEach(({ k, card }, i) => {
         const on = S.style === k;
         card.classList.toggle('on', on);
         card.setAttribute('aria-checked', String(on));
-        card.tabIndex = on ? 0 : -1;
+        card.setAttribute('aria-description', ut(k === 'free' && !KO() ? LU().free || STYLE_INFO[k].short : STYLE_INFO[k].short)); // For screen readers; the panel shows only the name
+        card.tabIndex = i === Math.max(0, at) ? 0 : -1;
       });
-      renderDemo();
-      styleDesc.textContent = styleShort(S.style);
+      styleInd.style.transform = `translateX(${Math.max(0, at) * 100}%)`;
+      styleInd.style.opacity = at < 0 ? '0' : '1';
     }
     function pickStyle(k, focus) {
       if (!STYLES[k]) return;
-      const was = S.style;
-      S.style = k; saveSettings(); syncStyles();
+      S.style = k; saveSettings();
+      syncStyles();
       if (focus) styleCards.find(c => c.k === k).card.focus();
-      syncStyleNote();
+      refreshNow(); // The button offers to translate again in the chosen style
     }
-    // After a style change, a short note: songs already translated stay as they are (the new style applies from now on)
-    const styleNote = h('div', { class: 'sko-hint sko-stynote', role: 'status' }, 'Applies from now on'); // Under the example; the line always keeps its space (only its visibility changes), so showing it moves nothing
-    const styleAtOpen = S.style; // Shown only while the style differs from the one at open (changing it back hides the note)
-    function syncStyleNote() { styleNote.style.visibility = S.style === styleAtOpen ? 'hidden' : 'visible'; }
     styleCards.forEach(({ k, card }, i) => {
       card.addEventListener('click', () => pickStyle(k));
       card.addEventListener('keydown', e => {
@@ -8127,39 +7693,27 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     });
     const swReview = sw(S.review, v => { S.review = v; saveSettings(); if (v) { leftSeen.delete(trackUri()); reviewNow(); } }, 'Review'); // Turning on applies right away to the song being heard
     const swFill = sw(S.skipFill, v => { S.skipFill = v; saveSettings(); }, 'Don’t translate ad-lib lines'); // If off (default) everything is translated
-    // Advanced: name search · song info · my chosen name spelling
     const swNameSearch = sw(S.nameSearch, v => { S.nameSearch = v; saveSettings(); }, 'Look up Korean spellings of names');
-    const swInfo = sw(S.info, v => { S.info = v; saveSettings(); }, 'Reflect era & culture');
-    // Test: basic prompt (a trial for comparing with the existing prompt; kept apart from the advanced area)
-    const swPromptTest = sw(S.promptTest, v => { S.promptTest = v; saveSettings(); }, 'Test: basic prompt');
     function syncAdv() {
       swNameSearch.querySelector('input').checked = S.nameSearch;
-      swInfo.querySelector('input').checked = S.info;
-      swPromptTest.querySelector('input').checked = S.promptTest;
     }
-    const infoMain = row('Reflect era & culture', 'Uses the release year, genre and more to match the tone of the era.', swInfo, true);
     syncAdv();
-    const nameRow = row('Look up Korean spellings of names', 'Looks up how singers’ and lyric names are written in Korean on Wikidata.', swNameSearch, true);
+    const nameRow = row('Look up Korean spellings of names', 'Looks up how this song’s artists and producers are written in Korean on Wikidata.', swNameSearch, true);
     // Adjusts the screen when settings change by importing a backup
     const syncMethod = () => {
       syncAdv();
       syncStart();
       syncStyles();
-      syncStyleNote();
       swReview.querySelector('input').checked = S.review;
       swFill.querySelector('input').checked = S.skipFill;
       syncLang();
     };
     syncStyles();
-    syncStyleNote();
     const fillRow = row('Don’t translate ad-lib lines', 'Lines like “Yeah”, “Oh” or “Ha ha” are left as they are.', swFill, true);
-    // Options in two groups (same idea as the Display tab): how the translation is made / when it runs
-    const modeBox = h('div', { class: 'sko-modes sko-group' },
+    const modeBox = h('div', { class: 'sko-modes' },
       row('Review', 'Fixes awkward lines in one more pass after translating (1 extra request)', swReview),
       fillRow,
-      infoMain,
       nameRow);
-    const playBox = h('div', { class: 'sko-modes sko-group' }, devRow);
     // Options that need an AI are greyed out when the engine that actually translates (the top usable one) is Google Translate or DeepL; their values are kept
     const qNote = h('div', { class: 'sko-hint sko-qnote', hidden: '' }, '');
     const syncQuality = () => {
@@ -8191,7 +7745,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       const ui = langPick('Interface language', UI_LANGS, () => S.ui, k => {
         if (S.ui === k) return;
         setUi(k);
-        later(() => { try { Spicetify.PopupModal.hide(); } catch (e) {} setTimeout(openSettings, 80); });
+        later(() => { closeSettings(); openSettings(); });
       }, { 'data-ui': '' });
       const tr = langPick('Translate into', TR_LANGS, () => S.lang, k => {
         if (S.lang === k) return;
@@ -8201,42 +7755,42 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       picks.push({ ui, tr, note });
       return h('div', { class: 'sko-langbar' }, h('div', { class: 'sko-langrow' }, ui.cell, tr.cell), note);
     };
-    // A small select always visible at the right of the tab row: the translation language (the interface language is at the bottom of the Display tab)
-    const makeLangMini = () => {
-      const tr = langPick('Translate to', TR_LANGS, () => S.lang, k => {
-        if (S.lang === k) return;
-        setLang(k); syncLang(); toast(LU().toast);
-      }, { 'data-lang': '', 'aria-label': 'Translate into' }, true);
-      picks.push({ ui: null, tr, note: { textContent: '' } });
-      return h('div', { class: 'sko-tlang' }, tr.cell);
-    };
+    // Translation language: a row on the main screen (the interface language is on the "Other" screen)
+    const trPick = langPick('Translate into', TR_LANGS, () => S.lang, k => {
+      if (S.lang === k) return;
+      setLang(k); syncLang(); toast(LU().toast);
+    }, { 'data-lang': '' });
+    trPick.sel.classList.add('sko-se');
+    picks.push({ ui: null, tr: trPick, note: { textContent: '' } });
+    const langRow = h('div', { class: 'sko-r sko-tlang' }, h('span', { class: 'sko-rn' }, 'Translation language'), trPick.sel);
+    const reopen = () => later(() => { closeSettings(); openSettings('etc'); });
     const uiPick = langPick('Interface language', UI_LANGS, () => S.ui, k => {
       if (S.ui === k) return;
       setUi(k);
-      later(() => { try { Spicetify.PopupModal.hide(); } catch (e) {} setTimeout(openSettings, 80); });
+      reopen();
     }, { 'data-ui': '', 'aria-label': 'Interface language' }, true);
+    uiPick.sel.classList.add('sko-se');
     picks.push({ ui: uiPick, tr: null, note: { textContent: '' } });
-    const langTab = makeLangMini();
     // Language notice: first install only (languages can be changed any time at the right of the tab row); closing with ✕ is remembered
     let langNotice = null;
     if (!S.uiSeen) {
       const title = 'Choose your languages';
       const x = h('button', { class: 'sko-edx', type: 'button', 'aria-label': 'Close', title: 'Close' }, icon('close'));
       // One plain line: languages were set to match Spotify; "Change" opens the two pickers under it
-      const langName = (UI_LANGS.find(([k]) => k === S.ui) || [])[1] || '';
+      const uiName = (UI_LANGS.find(([k]) => k === S.ui) || [])[1] || '';
       const more = makeLangRow();
       more.hidden = true;
       const change = h('button', { class: 'sko-link sko-lnchg', type: 'button' }, 'Change');
       change.addEventListener('click', () => { more.hidden = false; change.hidden = true; });
       const card = h('div', { class: 'sko-langnote slim', role: 'region', 'aria-label': title },
-        h('div', { class: 'sko-ln-h' }, h('div', { class: 'sko-ln-t' }, `Languages set to match Spotify (${langName})`), change, x),
+        h('div', { class: 'sko-ln-h' }, h('div', { class: 'sko-ln-t' }, `Languages set to match Spotify (${uiName})`), change, x),
         more);
       langNotice = h('div', { class: 'sko-nfold' }, h('div', { class: 'sko-fold-in' }, card));
       x.addEventListener('click', () => {
         S.uiSeen = detectUi(); saveSettings();
         langNotice.classList.add('gone'); langNotice.inert = true;
         setTimeout(() => { try { langNotice.remove(); } catch (e) {} }, 320);
-        toast('You can change languages at the top right');
+        toast('Translation language is on this screen, interface language under Other');
       });
     }
     function syncLang() {
@@ -8245,132 +7799,133 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         if (pk.ui) { pk.ui.sel.value = S.ui; pk.ui.upd(); }
         pk.note.textContent = LU().note + 'Each language keeps its own saved translations.';
       });
-      renderDemo();
-      styleKeys.forEach(k => { ssubs[k].textContent = styleShort(k); });
-      styleDesc.textContent = styleShort(S.style);
+      syncStyles();
       fillRow.hidden = LATIN_T(); // Does not apply when translating into a Latin-script language (English, Spanish, Portuguese)
       nameRow.hidden = !KO(); // Finding Hangul spellings of names is only for Korean translation
-      try {
-        pvs.forEach(pv => {
-          pv.querySelector('.pl').textContent = EN() ? '듣고는 있는 거야?' : 'Are you listening?';
-          pv.querySelector('.pk').textContent = LU().pv;
-          pv.querySelector('.pn').textContent = EN() ? '아무 말이라도 해 줘' : 'Say something, anything';
-        });
-      } catch (e) { /* Before the Display tab is built */ }
     }
-    // When to translate (1.20.0): only the pressed song / keep translating, and whether saved translations show without pressing
-    const pickRow = (name, opts, get, put) => {
-      const sel = h('select', { class: 'sko-sel sko-pick', 'aria-label': name }, opts.map(([v, t]) => h('option', { value: v }, t)));
-      sel.value = get();
-      const sub = h('div', { class: 'sko-sub' });
-      sel.addEventListener('change', () => { put(sel.value); saveSettings(); syncStart(); });
-      return { sel, sub, el: h('div', { class: 'sko-row sko-uirow sko-startrow' }, h('div', { class: 'sko-txt' }, h('div', { class: 'sko-name' }, name), sub), sel) };
-    };
-    const startPick = pickRow('When to translate', [['press', 'Only when I press the button'], ['always', 'Keep translating']], () => S.start, v => {
-      S.start = v;
-      if (v === 'press' && enabled) { pressedUri = trackUri(); autoChecked = trackUri(); } // The song on screen stays as it is
-    });
-    const savedPick = pickRow('Saved translations', [['auto', 'Show right away'], ['press', 'Show when I press the button']], () => S.savedShow, v => {
-      S.savedShow = v;
-      if (v === 'auto' && !enabled) { autoChecked = ''; schedule(0); } // The song on screen shows its saved translation now
-    });
+    // When to translate (1.20.0): keep translating the next songs, and whether saved translations show without pressing
+    const alwaysSw = sw(S.start === 'always', v => {
+      S.start = v ? 'always' : 'press';
+      if (!v && enabled) { pressedUri = trackUri(); autoChecked = trackUri(); } // The song on screen stays as it is
+      saveSettings(); syncStart();
+    }, 'Keep translating');
+    const savedSw = sw(S.savedShow === 'auto', v => {
+      S.savedShow = v ? 'auto' : 'press';
+      if (v && !enabled) { autoChecked = ''; schedule(0); } // The song on screen shows its saved translation now
+      saveSettings(); syncStart();
+    }, 'Show saved translations right away');
+    const alwaysRow = h('div', { class: 'sko-r sko-startrow' }, h('span', { class: 'sko-rn' }, 'Keep translating the next songs'), alwaysSw);
+    const savedRow = h('div', { class: 'sko-r sko-startrow sko-savedrow' }, h('span', { class: 'sko-rn' }, 'Show saved translations right away'), savedSw);
     function syncStart() {
-      startPick.sel.value = S.start; savedPick.sel.value = S.savedShow;
-      startPick.sub.textContent = ut(pressOnly() ? 'Only the song you press is translated. Press again for the next song.' : 'Once on, the next songs are translated too.');
-      const lock = !pressOnly();
-      savedPick.sel.disabled = lock;
-      savedPick.el.classList.toggle('sko-dis', lock);
-      savedPick.sub.textContent = ut(lock ? 'With Keep translating, they always show right away.' : savedAuto() ? 'Songs you translated before show without pressing the button.' : 'Songs you translated before show when you press the button.');
+      alwaysSw.querySelector('input').checked = !pressOnly();
+      const lock = !pressOnly(); // Keep translating: saved translations always show right away
+      const input = savedSw.querySelector('input');
+      input.checked = lock || S.savedShow === 'auto';
+      input.disabled = lock;
+      savedRow.classList.toggle('sko-dis', lock);
     }
     syncStart();
-    const startSec = h('div', { class: 'sko-sec' }, h('h4', null, 'Start translating'), h('div', { class: 'sko-group' }, startPick.el, savedPick.el));
-    const styleSec = h('div', { class: 'sko-col' },
-      h('div', { class: 'sko-sec' }, h('h4', null, 'Translation style'), styleBox, exBox, styleNote),
-      startSec,
-      h('div', { class: 'sko-sec' }, h('div', { class: 'sko-h4row' }, h('h4', null, 'Translation quality')), modeBox, qNote),
-      h('div', { class: 'sko-sec' }, h('h4', null, 'Playback'), playBox),
-      // The test prompt is for development: shown only in debug mode or while it is still on (so it can be turned off)
-      debugOn || S.promptTest ? h('div', { class: 'sko-sec' }, h('h4', null, 'Test'),
-        h('div', { class: 'sko-ptest sko-group' },
-          row('Test: basic prompt', 'Translates every line the same way with a trimmed-down test prompt. Styles and review are not used. Songs already translated change only when you retranslate them.', swPromptTest))) : null);
 
-    // ═══════════ 3) Display tab ═══════════
-    const disp = h('div', { class: 'sko-sec' });
-    // Preview: the translation on a dark / light background with the current settings (imitates the real lyrics view)
-    const pvs = ['dark', 'light'].map(cls => h('div', { class: 'sko-pv ' + cls },
-      h('div', { class: 'pl', 'data-sko-raw': '' }, 'Are you listening?'),
-      h('div', { class: 'pk', 'data-sko-raw': '' }, '듣고는 있는 거야'),
-      h('div', { class: 'pn', 'data-sko-raw': '' }, 'Say something, anything')));
-    // One preview card; the switch at its top right flips dark / light
-    const pvBtns = [['Dark', 0], ['Light', 1]].map(([text, i]) => {
-      const b = h('button', { type: 'button', 'aria-pressed': String(i === 0) }, text);
-      b.classList.toggle('on', i === 0);
-      b.addEventListener('click', () => {
-        pvs.forEach((p, n) => { p.hidden = n !== i; });
-        pvBtns.forEach((x, n) => { x.classList.toggle('on', n === i); x.setAttribute('aria-pressed', String(n === i)); });
+    // Display: level sliders (the whole row is the handle; it follows the finger and settles on a level). The real lyrics next to the panel are the preview
+    const disp = h('div', { class: 'sko-disp' });
+    // late: the value moves the whole lyrics layout (size, spacing), which stops the screen for a moment, so while dragging it waits until the finger rests or lets go (1.29.2)
+    const PEEK_MS = 800;
+    let peekTimer = 0;
+    const peekEnd = () => { clearTimeout(peekTimer); root.classList.remove('sko-peek'); };
+    const peekOff = () => { clearTimeout(peekTimer); peekTimer = setTimeout(peekEnd, PEEK_MS); };
+    const coversLyrics = () => {
+      const p = root.getBoundingClientRect();
+      return Array.from(document.querySelectorAll('#SpicyLyricsPage')).some(e => { const r = e.getBoundingClientRect(); return r.width && r.height && r.left < p.right && r.right > p.left && r.top < p.bottom && r.bottom > p.top; });
+    };
+    const LATE_MS = 140, SETTLE_MS = 60, GRAB_PX = 48;
+    function slider(name, key, labels, def, get, put, late) {
+      const n = labels.length;
+      const fill = h('u'), knob = h('b');
+      const dots = labels.slice(0, -1).map((_, i) => { const d = h('em'); d.style.left = `${(i + 1) / n * 100}%`; return d; });
+      const track = h('div', { class: 'sko-sl-tr', role: 'slider', tabindex: '0', 'data-sl': key, 'aria-label': name, 'aria-valuemin': '0', 'aria-valuemax': String(n - 1) }, dots, fill, knob);
+      const val = h('span', { class: 'sko-sl-v' });
+      // While a bar is used the rest of the panel clears so the lyrics under it show (1.30.0); it comes back PEEK_MS after letting go
+      const peekOn = () => {
+        clearTimeout(peekTimer);
+        if (!coversLyrics()) return;
+        root.querySelectorAll('.sko-sl.sko-peeked').forEach(e => { if (e !== box) e.classList.remove('sko-peeked'); });
+        box.classList.add('sko-peeked'); root.classList.add('sko-peek');
+      };
+      const commitIn = (i, ms) => { clearTimeout(timer); timer = setTimeout(() => commit(i), ms); };
+      const box = h('div', { class: 'sko-sl' }, track, h('span', { class: 'sko-sl-n' }, name), val);
+      const fit = x => Math.min(n - 1, Math.max(0, x));
+      let shown = -1, cur = 0, timer = 0;
+      const draw = x => { // x: level, fractional while dragging. Returns the nearest level
+        cur = fit(x);
+        // Both parts are as wide as the bar and only move sideways (transform): the compositor keeps them moving while the lyrics are laid out
+        fill.style.transform = knob.style.transform = `translateX(${((cur + 1) / n * 100 - 100).toFixed(3)}%)`;
+        const i = Math.round(fit(x));
+        box.classList.toggle('chg', i !== def);
+        if (i !== shown) { shown = i; val.textContent = labels[i]; track.setAttribute('aria-valuenow', String(i)); track.setAttribute('aria-valuetext', ut(labels[i])); }
+        return i;
+      };
+      const commit = i => { clearTimeout(timer); if (i === get()) return; put(i); saveSettings(); applyPrefs(); ensureUi(); };
+      track.addEventListener('pointerdown', e => {
+        if (e.button) return;
+        e.preventDefault();
+        const r = track.getBoundingClientRect(), x0 = e.clientX, pid = e.pointerId;
+        const at = x => (x - r.left) / (r.width || 1) * n - 1;
+        // Grabbed away from the knob: it does not jump there, the distance closes over the first GRAB_PX of the drag
+        const off = cur - fit(at(x0));
+        const pos = x => fit(at(x)) + off * Math.max(0, 1 - Math.abs(x - x0) / GRAB_PX);
+        let moved = false;
+        try { track.setPointerCapture(pid); } catch (x) {}
+        try { track.focus({ preventScroll: true }); } catch (x) {}
+        const move = ev => {
+          if (ev.pointerId !== pid || (!moved && Math.abs(ev.clientX - x0) < 3)) return;
+          if (!moved) peekOn();
+          moved = true; box.classList.add('drag');
+          const i = draw(pos(ev.clientX));
+          if (late) commitIn(i, LATE_MS); else commit(i);
+        };
+        const end = ev => {
+          if (ev.pointerId !== pid) return;
+          track.removeEventListener('pointermove', move);
+          track.removeEventListener('pointerup', end);
+          track.removeEventListener('pointercancel', end);
+          box.classList.remove('drag');
+          if (!moved && ev.type !== 'pointercancel') peekOn();
+          peekOff();
+          if (ev.type === 'pointercancel') { clearTimeout(timer); draw(get()); return; }
+          // A press without dragging picks the level whose part of the bar was pressed
+          const i = fit(moved ? Math.round(pos(ev.clientX)) : Math.ceil(at(ev.clientX)));
+          draw(i);
+          if (moved && late) commitIn(i, SETTLE_MS); else commit(i); // The bar starts settling first
+        };
+        track.addEventListener('pointermove', move);
+        track.addEventListener('pointerup', end);
+        track.addEventListener('pointercancel', end);
       });
-      return b;
-    });
-    pvs[1].hidden = true;
-    const preview = h('div', { class: 'sko-prev' }, h('div', { class: 'sko-pvsw', role: 'group', 'aria-label': 'Preview background' }, pvBtns), h('div', { 'aria-hidden': 'true' }, pvs));
-    function syncPreview() {
-      const k = Math.min(BRIGHT_CAP[S.brightLv], UNSUNG_A * TONE_ACT * BRIGHT_LV[S.brightLv]); // Translation brightness of the line currently sung
-      pvs.forEach(p => {
-        const pk = p.querySelector('.pk');
-        const fs = 22 * SIZE_LV[S.sizeLv] / 100, g = gapVals();
-        pk.style.fontSize = fs.toFixed(1) + 'px';
-        pk.style.marginTop = (fs * g.gt).toFixed(1) + 'px';
-        pk.style.marginBottom = (fs * g.gb).toFixed(1) + 'px';
-        pk.style.setProperty('--pa', k.toFixed(3));
-        p.querySelector('.pn').style.setProperty('--pb', (1.25 + BLUR_LV[S.blurLv]).toFixed(2) + 'px');
+      track.addEventListener('keydown', e => {
+        const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+        const to = step ? shown + step : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : null;
+        if (to === null) return;
+        e.preventDefault();
+        const i = fit(to);
+        peekOn(); peekOff();
+        draw(i);
+        if (late && e.repeat) commitIn(i, LATE_MS); else commit(i);
       });
-    }
-    syncers.push(syncPreview);
-    // Level choices (first is the default): a select in the same gray look as the other pickers
-    function steps(name, sub, key, labels, acc) {
-      const get = acc ? acc.get : () => S[key];
-      const put = acc ? acc.set : i => { S[key] = i; };
-      const sel = h('select', { class: 'sko-sel sko-pick', 'aria-label': name }, labels.map((t, i) => h('option', { value: String(i) }, t)));
-      sel.value = String(get());
-      sel.addEventListener('change', () => {
-        const i = +sel.value;
-        put(i); saveSettings(); applyPrefs(); syncPreview(); ensureUi();
-        if (acc && acc.after) acc.after(); // A row whose options below appear or disappear depending on this value
-      });
-      return h('div', { class: 'sko-row sko-uirow' }, h('div', { class: 'sko-txt' }, h('div', { class: 'sko-name' }, name)), sel);
+      draw(get());
+      return box;
     }
     function renderDisplay() {
       disp.textContent = '';
-      const reset = h('button', { class: 'sko-link', type: 'button' }, 'Reset to defaults');
-      reset.addEventListener('click', () => {
-        const d = defaults();
-        S.sizeLv = d.sizeLv; S.gapOn = d.gapOn; S.gapLv = d.gapLv; S.blurLv = d.blurLv; S.brightLv = d.brightLv;
-        S.btnMode = d.btnMode; S.btnHover = d.btnHover; S.npv = d.npv; S.pip = d.pip; S.btnPip = d.btnPip; ensureUi(); schedule(0);
-        saveSettings(); applyPrefs(); later(renderDisplay);
-      });
-      // Line gap in one row: Spicy's gap = widening off / default · wide · wider = widening on + 3 levels
-      const gapRow = steps('Line spacing', 'Spicy’s original spacing.', '', ['Spicy', 'Default', 'Wide', 'Wider'],
-        { get: () => (S.gapOn ? S.gapLv + 1 : 0), set: i => { S.gapOn = i > 0; if (i > 0) S.gapLv = i - 1; } });
-      // Not a "how much" choice, so a select (same look as Interface language) the width of three buttons
-      const btnSel = h('select', { class: 'sko-sel sko-pick', 'aria-label': 'Translation button' }, [['0', 'Shown'], ['2', 'Hidden']].map(([v, t]) => h('option', { value: v }, t)));
-      btnSel.value = S.btnMode === 2 ? '2' : '0'; // The old "on mouse hover" (1) counts as shown
-      btnSel.addEventListener('change', () => { S.btnMode = +btnSel.value; S.btnHover = false; saveSettings(); applyPrefs(); ensureUi(); });
-      const btnRow = h('div', { class: 'sko-row sko-uirow' }, h('div', { class: 'sko-txt' }, h('div', { class: 'sko-name' }, 'Translation button')), btnSel);
-      btnRow.classList.add('sko-lastrow');
-      uiPick.sel.classList.add('sko-pick');
+      const d = defaults();
+      const lv = key => [() => S[key], i => { S[key] = i; }];
+      // Line gap in one row: Spicy's gap (default) = widening off / slightly wide · wide · wider = widening on + 3 levels
+      const gap = [() => (S.gapOn ? S.gapLv + 1 : 0), i => { S.gapOn = i > 0; if (i > 0) S.gapLv = i - 1; }];
       disp.append(
-        h('h4', null, 'Display'),
-        preview,
-        h('div', { class: 'sko-gsec' }, h('div', { class: 'sko-gh' }, 'Translation text'), h('div', { class: 'sko-group' },
-          steps('Text size', '', 'sizeLv', ['Default', 'Large', 'Larger']),
-          steps('Brightness', '', 'brightLv', ['Default', 'Bright', 'Brighter']))),
-        h('div', { class: 'sko-gsec' }, h('div', { class: 'sko-gh' }, 'Lyrics view'), h('div', { class: 'sko-group' },
-          steps('Blur nearby lines', '', 'blurLv', ['Default', 'Strong', 'Stronger']),
-          gapRow,
-          btnRow)),
-        h('div', { class: 'sko-group' }, h('div', { class: 'sko-row sko-uirow' }, h('div', { class: 'sko-txt' }, h('div', { class: 'sko-name' }, 'Interface language')), uiPick.sel)),
-        h('div', { class: 'sko-line sko-foot sko-footr' }, reset));
-      syncPreview();
+        h('h2', null, 'Display'),
+        slider('Text size', 'sizeLv', ['Default', 'Large', 'Larger'], d.sizeLv, ...lv('sizeLv'), true),
+        slider('Brightness', 'brightLv', ['Default', 'Bright', 'Brighter'], d.brightLv, ...lv('brightLv')),
+        slider('Line spacing', 'gap', ['Default', 'Slightly wide', 'Wide', 'Wider'], d.gapOn ? d.gapLv + 1 : 0, ...gap, true),
+        slider('Nearby blur', 'blurLv', ['Default', 'Strong', 'Stronger'], d.blurLv, ...lv('blurLv')));
     }
     renderDisplay();
     syncLang();
@@ -8381,6 +7936,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     let libLoading = false, libAgain = false, libShown = LIB_PAGE, libQuery = '', libScroll = 0, detailUri = '';
     const statCount = h('b', null, '–');
     const statBytes = h('b', null, '–');
+    let libMenu = null; // Built with the backup actions below
     const stats = h('div', { class: 'sko-stats' },
       h('div', { class: 'sko-stat' }, statCount, h('span', null, 'Saved songs')),
       h('div', { class: 'sko-stat' }, statBytes, h('span', null, 'Saved size (approx.)')));
@@ -8388,7 +7944,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     const libList = h('div', { class: 'sko-lib' });
     const libMore = h('button', { class: 'sko-b', type: 'button' }, 'Show more');
     libMore.hidden = true;
-    const emptyNote = h('div', { class: 'sko-empty', hidden: '' }, 'No saved translations yet.\\nTranslate a song with the translation button in the lyrics view and it will show up here.');
+    const emptyNote = h('div', { class: 'sko-empty', hidden: '' }, 'No saved translations yet.\nTranslate a song with the translation button in the lyrics view and it will show up here.');
     const libHead = h('div', { class: 'sko-lhead' });
     const libWrap = h('div', { class: 'sko-lw', hidden: '' }, libHead, libList, libMore);
     // Scrolling to the end loads the next songs ("Show more" stays as a fallback)
@@ -8448,7 +8004,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       return q ? lib.items.filter(it => (it.title + ' ' + it.artist).toLowerCase().includes(q)) : lib.items;
     }
     function renderLib() {
-      statCount.textContent = lib.ready ? lib.items.length.toLocaleString(S.ui === 'en' ? 'en-US' : 'ko-KR') : '–';
+      statCount.textContent = lib.ready ? lib.items.length.toLocaleString(UI_LOC[S.ui]) : '–';
       statBytes.textContent = lib.ready ? fmtBytes(lib.bytes) : '–';
       const total = lib.ready ? lib.items.length : 0;
       emptyNote.hidden = !(lib.ready && !total);
@@ -8461,7 +8017,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       if (!lib.ready) { libList.append(h('div', { class: 'sko-empty' }, 'Loading…')); return; }
       const all = visibleItems();
       if (!all.length) { libList.append(h('div', { class: 'sko-empty' }, `No songs match “${libQuery.trim()}”.`)); return; }
-      libHead.textContent = `Most recently translated · ${all.length.toLocaleString(S.ui === 'en' ? 'en-US' : 'ko-KR')} ${pl(all.length.toLocaleString(S.ui === 'en' ? 'en-US' : 'ko-KR'), 'song', 'songs')}`;
+      libHead.textContent = `Most recently translated · ${all.length.toLocaleString(UI_LOC[S.ui])} ${pl(all.length.toLocaleString(UI_LOC[S.ui]), 'song', 'songs')}`;
       all.slice(0, libShown).forEach(it => libList.append(libRow(it)));
       libMore.hidden = all.length <= libShown;
       libMore.textContent = `Show more (${all.length - libShown} more ${pl(all.length - libShown, 'song', 'songs')})`;
@@ -8487,11 +8043,12 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         items.sort((a, b) => b.time - a.time);
         lib = { rev, items, bytes, ready: true };
         renderLib();
+        if (libMenu) libMenu.refresh();
       } finally { libLoading = false; if (libAgain) { libAgain = false; loadLib(); } }
     }
     // Re-reads only when the store changed and this tab is visible
     function refreshLib() {
-      if (panes.store.hidden) return;
+      if (curPage !== 'store') return;
       if (!lib.ready || lib.rev !== dbRev) loadLib();
     }
     // When the song changes, only the "playing" mark moves (no redraw)
@@ -8515,6 +8072,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
 
     // Source and translation of one song (in lyric order); pressing a translation edits it
     const dView = h('div', { class: 'sko-sec', hidden: '' });
+    let detail = null; // { title, menu } of the song being shown (for the panel header)
     let editing = null; // The edit field currently open: { row, finish(save): Promise<boolean>, focus() }
     const leaveEdit = save => (editing ? editing.finish(save) : Promise.resolve(true));
     // Bumped whenever the detail is opened or closed; if the user moves elsewhere during a redraw after a store change, drawing stops
@@ -8522,8 +8080,9 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     async function closeDetail() {
       detailNav++;
       if (!(await leaveEdit(true))) await leaveEdit(false); // If there is content being edited, saves it and leaves (discarded if it cannot be saved)
-      detailUri = '';
+      detailUri = ''; detail = null;
       dView.hidden = true; storeMain.hidden = false;
+      head();
       paneBox.scrollTop = libScroll;
       refreshLib();
     }
@@ -8543,15 +8102,14 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       const rec = await dbGet(uri);
       if (detailUri !== uri || nav !== detailNav) return;
       if (!rec) { detailUri = ''; loadLib(); return; }
-      detailSig = recSig(rec);
       const raw = (Array.isArray(rec.pairs) ? rec.pairs : []).filter(p => Array.isArray(p) && p[0] && p[1]);
       // Copy for the screen: a fix changes this array, and goes into the copy button too
       const pairs = (await orderedPairsFor(uri, raw)).map(p => [p[0], p[1]]);
       if (detailUri !== uri || nav !== detailNav) return;
+      if (!byUser && editing) return false; // A line was opened while this redraw was reading the store: that field stays, and closing it draws again (1.31.1)
+      detailSig = recSig(rec);
       let edited = editsOf(rec); // Fixed lines: original -> first translation
       const fixes = fixesOf(rec); // Review-fixed lines: original -> {from, to}
-      const back = h('button', { class: 'sko-back', type: 'button', 'aria-label': 'Back to list' }, icon('left', 'sko-bki'), h('span', null, 'Saved translations'));
-      back.addEventListener('click', () => closeDetail());
       const copyLyrics = async () => {
         await leaveEdit(true);
         const head = `${rec.title || ''}${rec.artist ? ' — ' + rec.artist : ''}`.trim();
@@ -8649,7 +8207,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
             h('div', { class: 'st' }, ''))));
       });
       // Redraws after restoring (viewing position and line group stay)
-      const redraw = async () => { if (detailUri === uri) { const top = paneBox.scrollTop; await showDetail(uri, filt, detailNav); paneBox.scrollTop = top; } };
+      const redraw = async () => { if (detailUri === uri) { const top = paneBox.scrollTop; if (await showDetail(uri, filt, detailNav) !== false) paneBox.scrollTop = top; } };
       const doRevert = async (srcs, btn) => {
         if (btn) btn.disabled = true;
         await leaveEdit(false);
@@ -8770,19 +8328,20 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
           window.removeEventListener('keydown', onKey, true);
           ta.remove(); msg.remove(); acts.remove(); if (prev) prev.remove(); if (rt) { rt.remove(); rt = null; } kb.hidden = false; row.classList.remove('editing');
           if (editing && editing.row === row) editing = null;
+          setTimeout(refreshDetail, 0); // Changes that came in while the field was open (does nothing if there are none, or if the next line opens)
         }
         // Writes to the store and matches the screen; on failure keeps the field open and shows the reason
         async function apply(v) {
           busy = true; save.disabled = true; if (revert) revert.disabled = true; setMsg('Saving…');
-          let r = null;
-          try { r = await editPair(uri, p[0], v); } catch (e) {}
+          let r = null, others = false; // others: the record also changed elsewhere since it was drawn
+          try { const b = await dbGet(uri); others = !!b && recSig(b) !== detailSig; r = await editPair(uri, p[0], v); } catch (e) {}
           busy = false; save.disabled = false; if (revert) revert.disabled = false;
           if (!r) { setMsg('Couldn’t save. The saved translation was changed or deleted', true); return false; }
           const was = p[1];
           const now2 = (r.pairs.find(q => Array.isArray(q) && norm(q[0]) === p[0]) || [])[1];
           p[1] = typeof now2 === 'string' ? now2 : was;
           edited = editsOf(r);
-          detailSig = recSig(r); // It is my own change, so the screen is not redrawn whole
+          if (!others) detailSig = recSig(r); // Only my own change, so the screen is not redrawn whole
           paint(row, p); renderSub(r); close();
           if (uri === trackUri()) loadSavedInfo(uri); // Also immediately matches "N lines fixed by hand" in the status line below
           return true;
@@ -8840,11 +8399,12 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       syncAct();
       dView.textContent = '';
       dView.append(
-        back,
-        h('div', { class: 'sko-dtop' }, dcov, h('div', { class: 'sko-ttl' }, h('div', { class: 'sko-dtitle' }, rec.title ? h('span', { 'data-sko-raw': '' }, rec.title) : 'Untitled', dnow), subEl), dMenu.wrap),
+        h('div', { class: 'sko-dtop' }, dcov, h('div', { class: 'sko-ttl' }, h('div', { class: 'sko-dtitle' }, rec.title ? h('span', { 'data-sko-raw': '' }, rec.title) : 'Untitled'), dnow, subEl)),
         h('div', { class: 'sko-chips' }, sumBox, h('div', { class: 'sko-grow' }), undoEd, undoFx),
         list);
       storeMain.hidden = true; dView.hidden = false;
+      detail = { title: String(rec.title || ''), menu: dMenu.wrap };
+      head();
       paneBox.scrollTop = 0;
     }
     // If the opened song's record changed (review or re-translation finished etc.), redraws; if an edit field is open, draws after it closes
@@ -8860,8 +8420,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         if (recSig(rec) === detailSig) return;
         const top = paneBox.scrollTop;
         const f = dView.querySelector('.sko-sum.on');
-        await showDetail(uri, f ? f.dataset.f : '', nav);
-        if (nav === detailNav) paneBox.scrollTop = top;
+        if (await showDetail(uri, f ? f.dataset.f : '', nav) !== false && nav === detailNav) paneBox.scrollTop = top;
       } finally { detailBusy = false; }
     }
 
@@ -8879,29 +8438,25 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       } catch (e) { toast('Import failed: ' + (e.message || e)); }
       refreshLib();
     }
-    // Backup choice window: same frame as the engine editor (title + ✕ / body / bottom bar). Two switch rows in a group like the Options list: what the backup contains (export) or what to take from the file (import); a part the file lacks is off and dimmed. Closes with ✕, Cancel, Esc or a click on the dark area
-    function chooseParts(title, avail, goLabel, go) {
+    // An older backup with settings in it asks what to take. Same frame as the engine editor (title + ✕ / body / bottom bar). Closes with ✕, Cancel, Esc or a click
+    function chooseParts(go) {
       editorBox.classList.remove('sko-redraw');
       editorBox.textContent = '';
       const sws = {};
       const line = (key, name, sub) => {
-        const ctl = sw(!!avail[key], sync, name);
-        const input = ctl.querySelector('input');
-        sws[key] = input;
-        input.disabled = !avail[key];
-        const r = row(name, avail[key] ? sub : 'Not in this file', ctl);
-        if (!avail[key]) r.classList.add('sko-off');
-        return r;
+        const ctl = sw(true, sync, name);
+        sws[key] = ctl.querySelector('input');
+        return row(name, sub, ctl);
       };
-      const goBtn = h('button', { class: 'sko-b primary', type: 'button' }, goLabel);
+      const goBtn = h('button', { class: 'sko-b primary', type: 'button' }, 'Import');
       const cancel = h('button', { class: 'sko-b', type: 'button' }, 'Cancel');
       function sync() { goBtn.disabled = !(sws.tr.checked || sws.set.checked); }
       cancel.addEventListener('click', () => later(closeEditor));
       goBtn.addEventListener('click', () => { const parts = { tr: sws.tr.checked, set: sws.set.checked }; later(closeEditor); go(parts); });
-      const win = editWindow(title, [
+      const win = editWindow('Import backup', [
         h('div', { class: 'sko-group' }, line('tr', 'Saved translations', 'Songs and their translations'), line('set', 'Settings', 'Engines, style and display')),
         h('div', { class: 'sko-hint' }, 'API keys are not included')
-      ], [h('span', { class: 'sko-fsp' }), cancel, goBtn]);
+      ], [h('span', { class: 'sko-fsp' }), cancel, goBtn], null, null, true);
       win.classList.add('sko-bk');
       editorBox.append(win);
       sync();
@@ -8931,52 +8486,46 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       let j = null;
       try { j = JSON.parse(text); } catch (e) {}
       const hasTr = !!(j && Array.isArray(j.translations) && j.translations.length), hasSet = !!(j && j.settings && typeof j.settings === 'object');
-      if (j && j.app === 'spicy-ko' && hasTr && hasSet) chooseParts('Import backup', { tr: true, set: true }, 'Import', parts => doImport(text, parts));
+      if (j && j.app === 'spicy-ko' && hasTr && hasSet) chooseParts(parts => doImport(text, parts));
       else await doImport(text);
     });
     const expBtn = h('button', { class: 'sko-b', type: 'button' }, 'Export');
-    async function doExport(parts) {
+    async function doExport() {
+      const data = await buildExport();
+      if (!data.translations.length) { toast('No saved translations yet'); return; }
       const d = new Date();
       const stamp = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
-      const text = JSON.stringify(await buildExport(parts));
-      const r = await saveBackup(`spicy-ko-backup-${stamp}.json`, text);
-      if (r === 'file') toast('Backup file saved (API keys excluded)');
-      else if (r === 'clip') toast('Copied to the clipboard. Paste it into a text editor and save it as a .json file (API keys excluded)');
+      const text = JSON.stringify(data);
+      const r = await saveBackup(`spicy-ko-translations-${stamp}.json`, text);
+      if (r === 'file') toast('Lyrics file saved');
+      else if (r === 'clip') toast('Copied to the clipboard. Paste it into a text editor and save it as a .json file');
       else if (r === 'fail') showExport(text);
     }
-    expBtn.addEventListener('click', () => chooseParts('Export backup', { tr: true, set: true }, 'Export', doExport));
+    expBtn.addEventListener('click', () => doExport());
     const impBtn = h('button', { class: 'sko-b', type: 'button' }, 'Import');
     impBtn.addEventListener('click', () => fileIn.click());
     // The failure log is its own window: the settings window closes first (reopen it from the profile menu)
-    function openRunLogHere() { try { Spicetify.PopupModal.hide(); } catch (e) {} setTimeout(openRunLog, 80); }
-    // Backup and delete-all are in the ⋯ menu next to the search box
-    const libMenu = moreMenu('More', [
-      { label: 'Export backup', icon: 'export', fn: () => expBtn.click() },
-      { label: 'Import backup', icon: 'import', fn: () => impBtn.click() },
-      { label: 'Translation log', icon: 'doc', fn: openRunLogHere },
+    function openRunLogHere() { closeSettings(); setTimeout(openRunLog, 80); }
+    // Delete all is in the ⋯ menu of the saved translations screen
+    libMenu = moreMenu('More', [
       { label: 'Delete all saved translations', icon: 'trash', danger: true, confirm: 'Delete all saved translations?', yes: 'Delete all', off: () => !(lib.ready && lib.items.length), fn: async () => {
         await deleteAllSaved();
         toast(kx('Deleted all saved translations', '저장된 번역을 모두 삭제했어요')); loadLib();
       } }
     ]);
-    // Same shape as the Engines tab: title + one gray line, ⋯ right of the title (1.19.0)
     const libSec = h('div', { class: 'sko-sec' },
-      h('div', { class: 'sko-lhd' }, h('div', { class: 'sko-lhd-t' }, h('div', { class: 'sko-lhd-n' }, 'Saved translations'), h('div', { class: 'sko-lhd-d' }, 'Shown with the most recently translated first.')), libMenu.wrap),
       stats,
-      h('div', { class: 'sko-srow' }, search, fileIn),
-      xfer,
+      h('div', { class: 'sko-srow' }, search),
       emptyNote,
       libWrap);
     const storeMain = h('div', { class: 'sko-col' }, libSec);
 
-    // Fixed at the bottom: current song + re-translate
-    const img = h('img', { alt: '' });
-    const tEl = h('div', { class: 'sko-t' });
-    const aEl = h('div', { class: 'sko-a' });
+    // Top of the main screen: the current song's state + the main button
     const stEl = h('div', { class: 'sko-st', role: 'status' });
+    const warnEl = h('div', { class: 'sko-warnline', hidden: '' });
     const regen = h('button', { class: 'sko-b', type: 'button', title: 'Translate this song again from scratch. Lines you edited stay as they are' }, kx('Retranslate', '다시 번역'));
     // Re-translation doesn't touch hand-fixed lines, so it starts at once
-    regen.addEventListener('click', () => { if (!enabled && savedInfo.uri === trackUri() && savedInfo.text && !busySong(trackUri())) { onToggle(); refreshNow(); } else regenerate(); });
+    regen.addEventListener('click', () => { if (regen.dataset.act === 'engine') selectTab('engine'); else if (!enabled && savedInfo.uri === trackUri() && savedInfo.text && !busySong(trackUri())) { onToggle(); refreshNow(); } else regenerate(); });
     // Deletes this song's stored translation; if hand-fixed lines exist it says they go too and needs one more press
     const delNow = h('button', { class: 'sko-b danger', type: 'button', title: 'Delete this song’s saved translation (it won’t be translated again right away)' }, 'Delete');
     let delNowTimer = 0;
@@ -9011,11 +8560,11 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     // Deleting this song's translation is in the ⋯ menu (the delNow button itself is no longer shown; it keeps the enabled state and the two-press logic)
     const nowMenu = moreMenu('More', [
       // Review only: fixes awkward lines of this song's saved translation (1 extra request); the translation isn't redone
-      { label: 'Review', icon: 'check', fn: () => reviewNow(), off: () => !enabled || S.promptTest || runs.has(trackUri()) || !(savedInfo.uri === trackUri() && savedInfo.text) || !refineEngine() },
+      { label: 'Review', icon: 'check', fn: () => reviewNow(), off: () => !enabled || runs.has(trackUri()) || !(savedInfo.uri === trackUri() && savedInfo.text) || !refineEngine() },
       { label: 'Delete this song’s translation', icon: 'trash', danger: true, off: () => delNow.disabled, confirm: 'Delete this song’s translation?', yes: 'Delete',
         fn: () => { delNow.classList.add('armed'); delNow.click(); } }
-    ], true);
-    const now = h('div', { class: 'sko-now' }, img, h('div', { class: 'sko-song' }, tEl, h('div', { class: 'sko-meta' }, aEl, stEl, fixLink)), h('div', { class: 'sko-nowb' }, regen, nowMenu.wrap));
+    ]);
+    const now = h('div', { class: 'sko-now' }, h('div', { class: 'sko-song' }, stEl, warnEl, fixLink), h('div', { class: 'sko-nowb' }, regen, nowMenu.wrap));
     let savedInfo = { uri: '', rev: -1, text: '', edits: 0, fixes: 0 };
     let infoKey = '';
     async function loadSavedInfo(uri) {
@@ -9026,144 +8575,273 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       const n = rec && Array.isArray(rec.pairs) ? rec.pairs.length : 0;
       const eng = rec ? engineText(rec.engine, rec.model) : '';
       const ed = rec ? editsOf(rec).size : 0;
-      savedInfo = { uri, rev, text: n ? 'Translated' : '', long: n ? `Saved translation: ${n} ${pl(n, 'line', 'lines')}${eng ? ' · ' + eng : ''}${ed ? ` · ${ed} ${pl(ed, 'line', 'lines')} edited by you` : ''}` : '', edits: ed, fixes: rec ? fixesOf(rec).size : 0 };
+      savedInfo = { uri, rev, text: n ? 'Translated' : '', style: rec && rec.style && rec.engine !== 'google' && rec.engine !== 'deepl' ? normStyle(rec.style) : '', long: n ? `Saved translation: ${n} ${pl(n, 'line', 'lines')}${eng ? ' · ' + eng : ''}${ed ? ` · ${ed} ${pl(ed, 'line', 'lines')} edited by you` : ''}` : '', edits: ed, fixes: rec ? fixesOf(rec).size : 0 };
       if (root.isConnected || !root.parentNode) refreshNow();
     }
+    // "Retranslate as X" (Korean: 으로 / 로 by the last sound of the name)
+    const againAs = k => {
+      const name = STYLES[k];
+      const ko = utx(name, 0), c = ko.charCodeAt(ko.length - 1), jong = c >= 0xac00 && c <= 0xd7a3 ? (c - 0xac00) % 28 : 0;
+      return kx(`Retranslate as ${name}`, `${ko}${jong && jong !== 8 ? '으로' : '로'} 다시 번역`);
+    };
     function refreshNow() {
-      const item = Spicetify.Player?.data?.item;
       const uri = trackUri();
-      tEl.textContent = item?.name || 'Nothing is playing';
-      aEl.textContent = (item?.artists || []).map(a => a.name).join(', ');
-      const u = coverUrl();
-      if (u) img.src = u; else img.removeAttribute('src');
+      const playing = !!Spicetify.Player?.data?.item;
+      const working = busySong(uri);
+      const hasSaved = savedInfo.uri === uri && savedInfo.rev === dbRev && !!savedInfo.text;
+      const usable = usableEngines();
       // While waiting, shows whether this song has a stored translation
       const idle = !status.err && status.text === 'Waiting';
-      stEl.textContent = idle && savedInfo.uri === uri && savedInfo.text ? savedInfo.text : status.text;
-      stEl.dataset.tip = idle && savedInfo.uri === uri && savedInfo.long ? ut(savedInfo.long) : ''; // Details on mouse over
+      const saved = savedInfo.uri === uri && !!savedInfo.text;
+      stEl.textContent = !playing ? 'Nothing is playing' : !idle ? status.text : saved ? savedInfo.text : usable.length ? 'Not translated' : 'No engine is on yet';
+      stEl.dataset.tip = idle && saved && savedInfo.long ? ut(savedInfo.long) : ''; // Details on mouse over
       stEl.classList.toggle('err', status.err);
-      const working = busySong(uri);
-      regen.disabled = working;
-      const hasSaved = savedInfo.uri === uri && savedInfo.rev === dbRev && !!savedInfo.text;
+      // An engine that is on but stopped by its limit: said under the status (the next one translates)
+      const stopped = S.order.find(k => S.on[k] && ((cool[k] && cool[k].until > Date.now()) || engState(k).label === kx('Limit exceeded', '한도 초과')));
+      warnEl.hidden = !stopped;
+      if (stopped) {
+        const en = engLabel(stopped), ko = ut(en);
+        warnEl.textContent = engState(stopped).label === 'Cooling down' ? kx(`${en} is cooling down`, `${ko} 쉬는 중`, { ja: `${ko}は休止中です`, es: `${ko} está en pausa`, 'pt-BR': `${ko} está em pausa` }) : kx(`${en} hit its limit`, `${ko} 한도 초과`, { ja: `${ko}が上限に達しました`, es: `${ko} llegó a su límite`, 'pt-BR': `${ko} atingiu o limite` });
+      }
       const viewOnly = !working && hasSaved && !enabled; // Saved translation not shown yet (press-only mode with "show when pressed", or turned off): pressing just shows it
-      regen.textContent = working ? kx('Translating…', '번역 중…') : viewOnly ? kx('View translation', '번역 보기') : hasSaved ? kx('Retranslate', '다시 번역') : kx('Translate', '번역하기');
-      regen.classList.toggle('main', !working && (!hasSaved || viewOnly)); // The main action (translate) is green; Retranslate is the quiet gray
+      const noEngine = !working && !viewOnly && playing && !usable.length;
+      const top = usable.find(k => !(cool[k] && cool[k].until > Date.now())) || usable[0];
+      const other = !working && !viewOnly && hasSaved && !noEngine && top && isAiEngine(top) && savedInfo.style && savedInfo.style !== S.style;
+      regen.disabled = working;
+      regen.dataset.act = noEngine ? 'engine' : '';
+      regen.textContent = working ? kx('Translating…', '번역 중…') : noEngine ? 'Turn on an engine' : viewOnly ? kx('View translation', '번역 보기') : other ? againAs(S.style) : hasSaved ? kx('Retranslate', '다시 번역') : kx('Translate', '번역하기');
+      regen.classList.toggle('main', !working && (noEngine || viewOnly || other || !hasSaved)); // The main action is filled; a plain retranslate stays outlined
       regen.dataset.tip = hasSaved && !working ? 'Translate this song again from scratch. Lines you edited stay as they are' : '';
       // Can be deleted only when a stored translation exists
-      delNow.disabled = runs.has(uri) || !(savedInfo.uri === uri && savedInfo.rev === dbRev && savedInfo.text);
+      delNow.disabled = runs.has(uri) || !hasSaved;
       nowMenu.refresh(); // After delNow: the menu reads its enabled state
       if (delNow.disabled && delNow.classList.contains('armed')) delNowReset();
-      const fx = savedInfo.uri === uri && savedInfo.rev === dbRev ? savedInfo.fixes : 0;
+      const fx = hasSaved ? savedInfo.fixes : 0;
       fixLink.hidden = !fx || runs.has(uri);
       fixLink.textContent = `Review: ${fx} ${pl(fx, 'line', 'lines')} ›`;
       if (savedInfo.uri !== uri || savedInfo.rev !== dbRev) loadSavedInfo(uri);
     }
     refreshNow();
 
-    // Tabs
-    const panes = {
-      engine: h('div', { class: 'sko-pane', role: 'tabpanel', 'data-tab': 'engine' }, engList),
-      method: h('div', { class: 'sko-pane', role: 'tabpanel', 'data-tab': 'method' }, styleSec),
-      display: h('div', { class: 'sko-pane', role: 'tabpanel', 'data-tab': 'display' }, disp),
-      store: h('div', { class: 'sko-pane', role: 'tabpanel', 'data-tab': 'store' }, storeMain, dView)
-    };
-    const tabBar = h('div', { class: 'sko-tabs', role: 'tablist', 'aria-label': 'Settings categories' });
-    paneBox.append(...Object.values(panes));
-    const engDot = h('span', { class: 'sko-dot', 'aria-hidden': 'true' });
-    const tabBtns = TABS.map(([id, label]) => {
-      const b = h('button', { class: 'sko-tab', type: 'button', role: 'tab', 'data-tab': id, 'data-tc': 'tab', 'aria-controls': 'sko-pane-' + id }, label);
-      panes[id].id = 'sko-pane-' + id;
+    // ── Screens ──
+    const fromMain = (label, id) => {
+      const b = h('button', { class: 'sko-go sko-tab', type: 'button', 'data-tab': id }, h('span', { class: 'sko-go-n' }, label), h('span', { class: 'sko-go-v' }), icon('right', 'sko-go-i'));
       b.addEventListener('click', () => selectTab(id));
-      b.addEventListener('keydown', e => {
-        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-        e.preventDefault();
-        const i = TABS.findIndex(t => t[0] === id);
-        const nx = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
-        selectTab(nx);
-        tabBtns.find(x => x.dataset.tab === nx).focus();
-      });
       return b;
-    });
-    tabBar.append(...tabBtns);
-    const tabRow = h('div', { class: 'sko-tabrow' }, tabBar, langTab);
-    syncers.push(() => { engDot.hidden = !engineProblem(); });
+    };
+    const navs = { engine: fromMain('Engines', 'engine'), method: fromMain('Translation quality', 'method'), store: fromMain('Saved translations', 'store'), etc: fromMain('Other', 'etc') };
+    const navVal = (id, text) => { navs[id].querySelector('.sko-go-v').textContent = text; };
+    function syncNav() {
+      const f = usableEngines()[0];
+      navVal('engine', f ? engLabel(f) : 'None');
+      const on = [S.review, !LATIN_T() && S.skipFill, KO() && S.nameSearch].filter(Boolean).length;
+      navVal('method', on ? `${on} on` : 'Off');
+      const rev = dbRev;
+      if (navs.store.dataset.rev !== String(rev) + S.lang) {
+        navs.store.dataset.rev = String(rev) + S.lang;
+        dbCount().then(n => navVal('store', typeof n === 'number' ? `${n} ${pl(n, 'song', 'songs')}` : '')).catch(() => {});
+      }
+    }
+    syncers.push(syncNav);
+    mainPage.append(...(langNotice ? [langNotice] : []), banner, now, styleBox, langRow, alwaysRow, savedRow, disp, h('div', { class: 'sko-navs' }, Object.values(navs)));
+
+    // "Other": where it runs, the interface language, backup, the log, the version
+    const goRow = (label, key, fn) => { const b = h('button', { class: 'sko-go', type: 'button', 'data-x': key }, h('span', { class: 'sko-go-n' }, label)); b.addEventListener('click', fn); return b; };
+    const etcSec = h('div', { class: 'sko-col' },
+      devRow,
+      h('div', { class: 'sko-r' }, h('span', { class: 'sko-rn' }, 'Interface language'), uiPick.sel),
+      h('div', { class: 'sko-navs' }, goRow('Export lyrics', 'export', () => expBtn.click()), goRow('Import lyrics', 'import', () => impBtn.click()), goRow('Translation log', 'log', openRunLogHere)),
+      fileIn, xfer,
+      h('div', { class: 'sko-ver' }, `Version ${VERSION}`));
+    const panes = {
+      engine: h('div', { class: 'sko-pane', 'data-tab': 'engine' }, engList),
+      method: h('div', { class: 'sko-pane', 'data-tab': 'method' }, qNote, modeBox),
+      store: h('div', { class: 'sko-pane', 'data-tab': 'store' }, storeMain, dView),
+      etc: h('div', { class: 'sko-pane', 'data-tab': 'etc' }, etcSec)
+    };
+    paneBox.append(...Object.values(panes));
+    const TITLES = { engine: 'Engines', method: 'Translation quality', store: 'Saved translations', etc: 'Other' };
+    function head() {
+      const song = curPage === 'store' && detail;
+      root.dataset.page = curPage || 'main';
+      hdBack.hidden = !curPage;
+      hdBack.classList.toggle('sko-back', !!song);
+      hdTitle.toggleAttribute('data-sko-raw', !curPage || !!(song && detail.title));
+      hdTitle.textContent = !curPage ? 'spicy-ko2' : song ? detail.title || ut('Untitled') : TITLES[curPage];
+      const act = song ? detail.menu : curPage === 'store' ? libMenu.wrap : null;
+      if (act) hdAct.replaceChildren(act); else hdAct.replaceChildren();
+    }
+    // Opens a screen ('main' or anything unknown = the main screen)
     function selectTab(id) {
-      if (!panes[id]) id = 'engine';
-      tabBtns.forEach(b => { const on = b.dataset.tab === id; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
+      if (!panes[id]) { goMain(); return; }
+      const was = curPage;
+      curPage = id;
+      if (was === 'store' && id !== 'store' && detailUri) closeDetail();
       Object.keys(panes).forEach(k => { panes[k].hidden = k !== id; });
       paneBox.scrollTop = 0;
-      curTab = id; syncBanner();
-      try { localStorage.setItem(LS_TAB, id); } catch (e) {}
-      if (id === 'store') refreshLib();
+      root.classList.add('sko-inner');
+      mainPage.inert = true; paneBox.inert = false;
+      head();
+      if (id === 'store') { libMenu.refresh(); refreshLib(); }
       if (id === 'engine') renderUsage();
+      try { hdBack.focus({ preventScroll: true }); } catch (e) {}
     }
-    let firstTab = 'engine';
-    try { firstTab = localStorage.getItem(LS_TAB) || 'engine'; } catch (e) {}
-    // If translation isn't working, shows the engine tab first
-    if (engineProblem()) firstTab = 'engine';
-    selectTab(firstTab);
+    function goMain() {
+      const was = curPage;
+      if (!was) return;
+      if (detailUri) closeDetail();
+      curPage = '';
+      root.classList.remove('sko-inner');
+      mainPage.inert = false; paneBox.inert = true;
+      head(); resync(); refreshNow();
+      try { navs[was].focus({ preventScroll: true }); } catch (e) {}
+    }
+    // ‹ and Esc: from a song to the list, from a screen to the main screen. false = already on the main screen
+    function goBack() {
+      if (!curPage) return false;
+      if (curPage === 'store' && detailUri) closeDetail(); else goMain();
+      return true;
+    }
+    hdBack.addEventListener('click', () => later(goBack));
+    paneBox.inert = true;
+    head();
 
     renderEngines();
     resync();
     // If the window closed and vanished from the screen, cleans itself up at the next notification
+    const dispose = () => {
+      statusListeners.delete(listener);
+      usageListeners.delete(onUsage); clearInterval(usageTimer);
+      try { Spicetify.Player.removeEventListener?.('songchange', listener); } catch (e) {}
+      if (io) io.disconnect();
+      if (moreIo) moreIo.disconnect();
+    };
     const listener = () => {
-      if (!root.isConnected) {
-        statusListeners.delete(listener);
-        usageListeners.delete(onUsage); clearInterval(usageTimer);
-        try { Spicetify.Player.removeEventListener?.('songchange', listener); } catch (e) {}
-        if (io) io.disconnect();
-        if (moreIo) moreIo.disconnect();
-        return;
-      }
-      refreshNow(); resync(); refreshLib(); markNow(); refreshDetail(); syncStyleNote();
-      if (!panes.engine.hidden) renderUsage(); // If an engine failed and started resting, shows it right away
+      if (!root.isConnected) { dispose(); return; }
+      refreshNow(); resync(); refreshLib(); markNow(); refreshDetail();
+      if (curPage === 'engine') renderUsage(); // If an engine failed and started resting, shows it right away
     };
     statusListeners.add(listener);
     Spicetify.Player.addEventListener('songchange', listener);
 
-    root.append(...(langNotice ? [langNotice] : []), banner, tabRow, paneBox, now);
-    // The Spotify settings window closes on an outside click. A button pressed inside that gets redrawn and removed during handling could be mistaken for one (the window closed when adding an engine), so a click inside the settings window isn't passed outside
+    root.append(header, h('div', { class: 'sko-body' }, mainPage, paneBox));
+    // Events inside the panel stay inside (Spotify's and Spicy's page-wide handlers don't react to them)
     ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach(t => root.addEventListener(t, e => e.stopPropagation()));
-    // A drag that starts inside (e.g. selecting API key text) and is released outside makes the browser send the click outside, which Spotify takes as an outside click and closes the window; a click whose press started inside is swallowed
-    let pressIn = false;
-    const notePress = e => { if (!root.isConnected) { document.removeEventListener('mousedown', notePress, true); document.removeEventListener('click', swallow, true); return; } pressIn = root.contains(e.target); };
-    const swallow = e => { if (pressIn && root.isConnected && !root.contains(e.target)) { e.stopPropagation(); e.stopImmediatePropagation(); e.preventDefault(); } pressIn = false; };
-    document.addEventListener('mousedown', notePress, true);
-    document.addEventListener('click', swallow, true);
-    if (S.ui === 'ko') { uiTree(root); uiWatch(root); } // If the display language is English, shows both the current text and text that changes later in English
+    root.skoBack = goBack;
+    root.skoOpen = selectTab;
+    root.skoDispose = () => { closeEditor(); dispose(); };
+    if (S.ui !== 'en') { uiTree(root); uiWatch(root); } // If the display language is English, shows both the current text and text that changes later in English
     return root;
   }
 
-  const SET_TITLE = 'Honey translation settings'; // The window title only (the profile menu item MENU_KO keeps its own name)
-  function openSettings() {
-    const content = buildSettings();
-    Spicetify.PopupModal.display({ title: ut(SET_TITLE), content, isLarge: true });
-    markVersion(content, 0);
+  const SET_TITLE = 'spicy-ko2 settings'; // The panel's accessible name (the profile menu item MENU_KO keeps its own name)
+  // The panel stands between Spotify's top bar and player bar, at the right. It does not dim the page and stays open on outside clicks, so changes show on the lyrics next to it
+  // With Spotify's right sidebar open it takes exactly the sidebar's place and size (1.30.0: only with the lyrics in it, 1.30.1: whatever it shows)
+  // With the sidebar closed (or under fullscreen lyrics) it keeps the width the sidebar last had (1.30.2)
+  let panel = null, panelRo = null;
+  const SIDE_MIN = 240, LS_SIDE = 'spicy_ko2_sidew';
+  let sideT = 0;
+  const sideSeen = new WeakSet();
+  const sideRo = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    clearTimeout(sideT); // Once the size has settled: widths passed while it opens or closes don't count
+    sideT = setTimeout(() => { const r = sideRect(); if (r) { try { localStorage.setItem(LS_SIDE, String(Math.round(r.width))); } catch (e) {} } }, 400);
+  }) : null;
+  function rememberSide() {
+    const el = sideRo && document.querySelector('.Root__right-sidebar');
+    if (el && !sideSeen.has(el)) { sideSeen.add(el); sideRo.disconnect(); sideRo.observe(el); }
   }
-  // Appends the version next to the settings window title: finds Spotify's title element and, if not found after a short wait for it to be drawn, puts it at the top inside the window
-  function markVersion(content, tries) {
-    if (!content.isConnected && tries < 20) { requestAnimationFrame(() => markVersion(content, tries + 1)); return; }
-    const tag = () => h('span', { class: 'sko-ver' }, 'v' + VERSION);
-    let found = null;
-    for (let el = content.parentElement, k = 0; el && k < 6 && !found; el = el.parentElement, k++) {
-      found = Array.from(el.querySelectorAll('h1, h2, h3, [class*="title"], [class*="Title"]'))
-        .find(x => !content.contains(x) && (x.textContent || '').trim() === ut(SET_TITLE)) || null;
+  function lastSide() {
+    let w = 0;
+    try { w = Number(localStorage.getItem(LS_SIDE)); } catch (e) {}
+    return w >= SIDE_MIN && w < 2000 ? Math.min(w, innerWidth - 16) : 0;
+  }
+  function sideRect() {
+    const side = document.querySelector('.Root__right-sidebar');
+    if (!side) return null;
+    const s = side.getBoundingClientRect();
+    if (s.width < SIDE_MIN || s.height < 200 || s.right > innerWidth + 1 || s.left < 0) return null; // Closed, narrowed to a strip, or sliding
+    // Lyrics over the sidebar (fullscreen): it can't be seen, so the panel floats as without one
+    const mx = s.left + s.width / 2, my = s.top + s.height / 2;
+    if (Array.from(document.querySelectorAll('#SpicyLyricsPage')).some(p => { if (side.contains(p)) return false; const r = p.getBoundingClientRect(); return r.left < mx && r.right > mx && r.top < my && r.bottom > my; })) return null;
+    // The sidebar may keep a margin inside its box: the visible card is the outermost part with its own background or round corners that still fills it
+    const fills = r => r.width >= s.width * 0.9 && r.height >= s.height * 0.9 && r.height <= s.height + 1;
+    for (let el = side; el; el = Array.from(el.children).find(x => fills(x.getBoundingClientRect()))) {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      if (parseFloat(cs.borderTopLeftRadius) > 0 || !/^(transparent|rgba\(.*, 0\))$/.test(cs.backgroundColor)) return r;
     }
-    if (found) { if (!found.querySelector('.sko-ver')) found.append(tag()); }
-    else if (tries < 20 && content.isConnected) requestAnimationFrame(() => markVersion(content, 20));
-    else if (!content.querySelector('.sko-verline')) content.prepend(h('div', { class: 'sko-verline' }, tag()));
+    return s;
+  }
+  function watchSide() {
+    rememberSide(); // The sidebar is dragged wider, opened or closed: the panel follows
+    if (typeof ResizeObserver !== 'function') return;
+    if (!panelRo) panelRo = new ResizeObserver(() => placePanel());
+    document.querySelectorAll('.Root__right-sidebar, .Root__main-view').forEach(el => panelRo.observe(el));
+  }
+  let placeRaf = 0;
+  function queuePlace() { // With the next frame: reading positions right after a change would lay the lyrics out again
+    try { rememberSide(); if (panel && !placeRaf) placeRaf = requestAnimationFrame(() => { placeRaf = 0; placePanel(); }); } catch (e) {}
+  }
+  function placePanel() {
+    if (!panel) return;
+    const side = sideRect(), st = panel.style;
+    panel.classList.toggle('sko-side', !!side);
+    if (side) {
+      st.top = `${side.top}px`; st.bottom = `${innerHeight - side.bottom}px`; st.right = `${innerWidth - side.right}px`; st.width = `${side.width}px`;
+      return;
+    }
+    const last = lastSide();
+    st.right = ''; st.width = last ? `${last}px` : '';
+    const rect = sel => { const el = document.querySelector(sel); const r = el && el.getBoundingClientRect(); return r && r.height ? r : null; };
+    const nav = rect('.Root__globalNav, .Root__top-bar'), bar = rect('.Root__now-playing-bar');
+    panel.style.top = `${Math.round(nav && nav.bottom < innerHeight / 3 ? nav.bottom : 64)}px`;
+    panel.style.bottom = `${Math.round(bar && bar.top > innerHeight / 2 ? innerHeight - bar.top : 88)}px`;
+  }
+  // Esc: closes the inner screen first, then the panel. Menus, the confirm window and open edit fields take Esc before it reaches here
+  function panelKey(e) {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229 || !panel) return;
+    if (e.target !== document.body && !panel.contains(e.target)) return;
+    e.preventDefault();
+    if (!panel.skoBack()) closeSettings();
+  }
+  function openSettings(page) {
+    if (!panel || !panel.isConnected) {
+      if (panel) closeSettings();
+      panel = buildSettings();
+      topHost(document).append(panel);
+      placePanel();
+      watchSide();
+      window.addEventListener('resize', placePanel);
+      document.addEventListener('keydown', panelKey);
+    }
+    if (typeof page === 'string') panel.skoOpen(page); // The profile menu passes its item object: that opens the main screen
+    else if (!panel.contains(document.activeElement)) { try { panel.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function closeSettings() {
+    if (!panel) return;
+    if (panelRo) { panelRo.disconnect(); panelRo = null; }
+    window.removeEventListener('resize', placePanel);
+    document.removeEventListener('keydown', panelKey);
+    const p = panel;
+    panel = null;
+    p.skoDispose();
+    p.remove();
   }
 
   // Start.
   // Profile menu item: Spotify redraws the menu content on every open, so Menu.Item alone may not show up; like Spicy Lyrics' own item, it is inserted directly when the menu opens
-  const MENU_KO = 'Honey translation settings';
+  const MENU_KO = 'spicy-ko2 settings';
   const menuName = () => ut(MENU_KO);
   const MENU_ID = 'SpicyKoSettingsMenuItem';
   const PROFILE_SEL = '[data-testid="user-widget-link"]';
-  const MENU_SEL = '#context-menu ul[role="menu"]';
+  // The menu is ul > li[role=presentation] > button[role=menuitem], or under Spotify's "Context Menu 2.0" experiment (1.3.12) div[role=menu] whose rows are the menuitems themselves
+  const MENU_SEL = '#context-menu [role="menu"]';
+  const ROW_SEL = ':scope > li[role="presentation"], :scope > [role^="menuitem"]';
+  const itemOf = row => (row.matches('[role^="menuitem"]') ? row : row.querySelector('[role="menuitem"]'));
   let menuItem = null;
   // Menu.Item fails until Spotify's UI modules (React jsx etc.) are up; waits quietly, retries, and notifies once if it never works. (Meanwhile syncMenu below inserts the item directly, so settings still open)
   function registerMenu(n) {
-    try { menuItem = new Spicetify.Menu.Item(menuName(), false, openSettings, ICON_SVG_SM); menuItem.register(); }
+    try { menuItem = new Spicetify.Menu.Item(menuName(), false, openSettings, trIcon('width="16" height="16"')); menuItem.register(); }
     catch (e) {
       try { menuItem && menuItem.deregister && menuItem.deregister(); } catch (e2) {}
       menuItem = null;
@@ -9174,8 +8852,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   registerMenu(0);
   // When the display language changes, re-registers the profile menu item name in the new language
   function setUi(l) {
-    l = l === 'en' ? 'en' : 'ko';
-    if (S.ui === l) return;
+    if (!uiOk(l) || S.ui === l) return;
     S.ui = l; saveSettings();
     try { menuItem && menuItem.deregister && menuItem.deregister(); } catch (e) {}
     menuItem = null;
@@ -9190,7 +8867,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     const owned = document.getElementById(MENU_ID);
     const menu = document.querySelector(MENU_SEL);
     if (!profile || profile.getAttribute('aria-expanded') !== 'true' || !menu) { if (owned) owned.remove(); return; }
-    const rows = Array.from(menu.querySelectorAll(':scope > li[role="presentation"]'));
+    const rows = Array.from(menu.querySelectorAll(ROW_SEL));
     const txt = r => (r.textContent || '').trim();
     // Placed right below Spicy Lyrics' own settings item (if absent, before the first link item like Spicy)
     const anchor = rows.find(r => r.id !== MENU_ID && txt(r) === 'Spicy Lyrics Settings');
@@ -9199,34 +8876,59 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     if (other) { if (owned) owned.remove(); place(other); return; }
     if (owned && owned.parentElement === menu) { place(owned); return; }
     if (owned) owned.remove();
-    const template = rows.find(r => r.querySelector('[role="menuitem"]'));
-    const nativeBtn = template && template.querySelector('[role="menuitem"]');
+    const template = rows.find(r => { const it = itemOf(r); return it && it.getAttribute('role') === 'menuitem' && !it.hasAttribute('aria-haspopup'); });
+    const nativeBtn = template && itemOf(template);
     if (!template || !nativeBtn) return;
-    const row = document.createElement('li');
+    let row, btn;
+    if (template === nativeBtn) {
+      // Spotify's "Context Menu 2.0" (1.3.12): the menu is div[role=menu] and each row is the menuitem itself. Copies the slot wrappers and label classes so it lines up with the native rows
+      row = btn = document.createElement('div');
+      ['class', 'data-encore-id', 'data-row-size', 'role'].forEach(a => { const v = template.getAttribute(a); if (v !== null) row.setAttribute(a, v); });
+      const iconRow = rows.find(r => r.firstElementChild && r.firstElementChild.querySelector('svg'));
+      const iconSlot = document.createElement('div');
+      iconSlot.className = ((iconRow || template).firstElementChild || {}).className || '';
+      iconSlot.innerHTML = trIcon('width="16" height="16"');
+      const textSlot = document.createElement('div');
+      textSlot.className = (template.children[1] || {}).className || '';
+      const label = document.createElement('span');
+      const nativeLabel = template.querySelector('span');
+      label.className = (nativeLabel && nativeLabel.className) || 'encore-text-body-small ellipsis-one-line';
+      label.dataset.encoreId = 'text';
+      label.dir = 'auto';
+      label.textContent = menuName();
+      textSlot.append(label);
+      row.append(iconSlot, textSlot);
+    } else {
+      row = document.createElement('li');
+      row.className = template.className;
+      row.setAttribute('role', 'presentation');
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = nativeBtn.className;
+      btn.setAttribute('role', 'menuitem');
+      btn.insertAdjacentHTML('afterbegin', trIcon('width="16" height="16"'));
+      const label = document.createElement('span');
+      label.className = 'encore-text-body-small ellipsis-one-line';
+      label.dir = 'auto';
+      label.style.flex = '1';
+      label.textContent = menuName();
+      btn.append(label);
+      row.append(btn);
+    }
     row.id = MENU_ID;
-    row.className = template.className;
-    row.setAttribute('role', 'presentation');
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = nativeBtn.className;
-    btn.setAttribute('role', 'menuitem');
     btn.tabIndex = -1;
-    btn.insertAdjacentHTML('afterbegin', ICON_SVG_SM);
-    const label = document.createElement('span');
-    label.className = 'encore-text-body-small ellipsis-one-line';
-    label.dir = 'auto';
-    label.style.flex = '1';
-    label.textContent = menuName();
-    btn.append(label);
+    // React Aria keeps the last native row lit while ours is hovered; Spicy's stylesheet dims it with this class (harmless without it)
+    btn.addEventListener('pointerenter', () => menu.classList.add('SpicyLyricsMenuHover'));
+    btn.addEventListener('pointerleave', () => menu.classList.remove('SpicyLyricsMenuHover'));
     btn.addEventListener('click', e => {
       e.preventDefault(); e.stopPropagation();
+      menu.classList.remove('SpicyLyricsMenuHover');
       openSettings();
       if (profile.getAttribute('aria-expanded') === 'true') profile.click();
     });
-    row.append(btn);
     if (anchor) anchor.after(row);
     else {
-      const firstNative = rows.find(r => r.querySelector('a[role="menuitem"][href]'));
+      const firstNative = rows.find(r => { const it = itemOf(r); return it && it.matches('a[href]'); });
       if (firstNative) firstNative.before(row); else menu.prepend(row);
     }
   }
@@ -9298,13 +9000,13 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       d.querySelectorAll('.LyricsContent').forEach(c => { c.style.removeProperty('--sko-Em'); c.style.removeProperty('--sko-Ea'); c.style.removeProperty('--sko-Es'); });
       // Display settings are applied to the lyrics container
       d.querySelectorAll('.LyricsContainer').forEach(c => {
-        ['data-sko-off', 'data-sko-btnhover', 'data-sko-blur', 'data-sko-gap', 'data-sko-hold'].forEach(a => c.removeAttribute(a));
+        ['data-sko-off', 'data-sko-blur', 'data-sko-gap', 'data-sko-hold', 'data-sko-rel'].forEach(a => c.removeAttribute(a));
         ['--sko-size', '--sko-gap', '--sko-gb', '--sko-gt', '--sko-gs', '--sko-bfloor', '--sko-bright', '--sko-bright-ls', '--sko-acap'].forEach(k => c.style.removeProperty(k));
       });
       try {
         // Also cleans up values that old versions (2.7 and earlier) put on the whole screen (html)
         const de = d.documentElement;
-        ['data-sko-off', 'data-sko-btnhover', 'data-sko-blur', 'data-sko-shadow'].forEach(a => de.removeAttribute(a));
+        ['data-sko-off', 'data-sko-blur', 'data-sko-shadow'].forEach(a => de.removeAttribute(a));
         ['--sko-size', '--sko-gap', '--sko-bfloor', '--sko-bright', '--sko-bright-ls', '--sko-acap'].forEach(k => de.style.removeProperty(k));
       } catch (e) {}
     });
@@ -9316,11 +9018,11 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   try { debugOn = localStorage.getItem('spicy_ko2_debug') === '1'; } catch (e) {}
   if (debugOn) window.__sko2 = {
     S: () => S, scan: pump, pump, regenerate, buildExport, importData, onToggle, usableEngines, touch, dbAll, dbGet,
-    parseAi, soundKo, soundCopy, prepMeta, nameCandidates, pickKo, glossaryFor, infoFor, nameStore, packLines, splitBack, gtxLines, otherTranslators, songHead, buildPrompt, prevLine, markerLine, normStyle, styleName, foreignEl,
-    VERSION, translateLine, hiddenView, isFiller, untranslated, plainCount, probeDevice, deviceBlocks, setOnlyHere, revertFixes, fixesOf, usageOf, keyTag, estTok, cool, keysOf, splitKeys, svcOf, SERVICES, retired, gapVals, gapActive, diagInfo, syncCredits, restoreCredits, creditText, preBg, withKeys, callDef, fetchGeminiModels, normalize,
+    parseAi, soundKo, soundCopy, prepMeta, pickKo, glossaryFor, nameStore, packLines, splitBack, gtxLines, otherTranslators, songHead, buildPrompt, prevLine, markerLine, normStyle, styleName, foreignEl,
+    VERSION, translateLine, isFiller, untranslated, plainCount, probeDevice, deviceBlocks, setOnlyHere, revertFixes, fixesOf, usageOf, keyTag, estTok, cool, keysOf, splitKeys, svcOf, SERVICES, retired, gapVals, gapActive, diagInfo, syncCredits, restoreCredits, creditText, preBg, withKeys, callDef, fetchGeminiModels, normalize,
     engKey, setEngKey, customDef, engineIssue, engineFn, engLabel, engInfo, cleanBase, sanitizeCustom, callFor, saveBackup, renderMounted, norm, lineText, lyricLines,
     applyPrefs, splitSegs, needsTranslate, needsTarget, cleanKorean, expandJobs, buildPromptA, buildReviewPrompt, needsEnglish, cleanEnglish, setLang, setUi, ut, detectUi,
-    thinkingFor, reviewThinking, geminiError, liveModel, dbCount, openSettings, protectedLine,
+    thinkingFor, reviewThinking, geminiError, liveModel, dbCount, openSettings, closeSettings, protectedLine,
     leftover, leftoverPairs, fixLeftovers, reviewNow, plainWords, reAsk, dbPut, BRIGHT_LV, BRIGHT_CAP, stripExtras, repairRec, repairAll, cleanOut,
     briefReason, prettyModel, modelLabel, engineText, thumbUrl, orderPairs, orderedPairsFor, fmtBytes, byteLen, recBytes, fmtDate,
     deleteSaved, deleteAllSaved, editPair, editsOf, applyFixes, progressText, showFail, dbRev: () => dbRev,

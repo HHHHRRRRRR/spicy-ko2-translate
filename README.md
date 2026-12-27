@@ -1,44 +1,81 @@
 # spicy-ko2
 
-A [Spicetify](https://spicetify.app) extension that shows a Korean translation under [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) lyrics. Unofficial; not affiliated with Spicy Lyrics, Spicetify or Spotify.
+A [Spicetify](https://spicetify.app) extension that shows a translation under each line of [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics). It translates into Korean, English, Japanese, Spanish and Brazilian Portuguese.
 
-![Preview](preview.png)
+Unofficial; not affiliated with Spicy Lyrics, Spicetify or Spotify.
+
+![Lyrics with a Korean translation under each line, and the settings panel](preview.png)
 
 ## Features
 
-- Three translation styles: **context** (default, reads the whole song), **free** (reads like a Korean song) and **literal** (stays close to the source).
-- Engines: Google Translate (no key) and AI services with your own API key: Gemini, Claude, OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, Mistral, xAI, Ollama, LM Studio, custom). Several engines and several keys per engine; when one hits its limit the next is used.
-- Optional review pass, name-spelling lookup, and background/cultural context for the AI.
-- Saved translations per song: browse, edit single lines, re-translate one line, export and import a backup (API keys are never exported).
-- Display settings: translation size, brightness, gap between lines, blur, button visibility. Works in the sidebar and PiP lyrics too.
-
-Keys are kept in the browser's local storage only.
+- **Three translation styles for AI engines:** Context (default, reads the whole song), Free (reads like a song written in your language) and Literal (stays close to the original).
+- **Your choice of engine:**
+  - Google Translate, no key needed
+  - AI with your own API key: Gemini, Claude, or any OpenAI-compatible service (OpenAI, OpenRouter, Groq, DeepSeek, Mistral, xAI, Ollama, LM Studio and others)
+  - DeepL with your own API key, through a relay server (see [Privacy](#privacy))
+- **Fallback:** add several engines and several keys per engine. When one fails or reaches its limit, the next one takes over.
+- **Saved translations:** a translated song is not requested again. You can edit a line, retranslate a single line, and export or import your lyrics.
+- **Optional review:** a second AI pass that fixes awkward lines.
+- **Display settings:** text size, brightness, line spacing and blur.
+- **Interface** in Korean, English, Japanese, Spanish and Brazilian Portuguese.
 
 ## Install
 
-Requires Spicetify and Spicy Lyrics.
+You need [Spicetify](https://spicetify.app/docs/getting-started) and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) first. Download `spicy-ko2.js` from this repository, then run the commands in the folder you saved it to.
 
+**Windows (PowerShell)**
+
+```powershell
+Copy-Item spicy-ko2.js "$(spicetify path userdata)\Extensions\"
+spicetify config extensions spicy-ko2.js
+spicetify apply
 ```
+
+**macOS / Linux**
+
+```bash
 cp spicy-ko2.js "$(spicetify path userdata)/Extensions/"
 spicetify config extensions spicy-ko2.js
 spicetify apply
 ```
 
-Restart Spotify, then open **Honey translation settings** from the profile menu.
+To update, replace the file and run `spicetify apply` again. To remove it:
 
-To update, replace the file and run `spicetify apply`. To remove:
-
-```
+```bash
 spicetify config extensions spicy-ko2.js-
 spicetify apply
 ```
 
 ## Usage
 
-1. Open the settings from the profile menu and turn on an engine in the **Engines** tab. Google Translate works without a key.
-2. Press the translate button in Spicy Lyrics' button row (or the floating button) to translate the current song.
-3. Adjust the look in the **Display** tab and manage stored translations in the **Saved** tab.
+1. Open **spicy-ko2 settings** from the Spotify profile menu.
+2. Open **Engines** and turn one on. Every engine is off at first, and nothing is translated until you do this.
+3. Choose your **Translation language**.
+4. Play a song, open Spicy Lyrics and press the translate button (文A).
+
+Shift + click the translate button to open the settings. To translate every song without pressing the button, turn on **Keep translating the next songs**.
+
+## Privacy
+
+This extension has no server of its own and collects no usage data. Lyrics go only to the engines you turn on.
+
+| Sent to | What is sent |
+|---|---|
+| Google Translate | Lyric lines |
+| AI service you set up | Lyric lines, song title, and artist and producer names |
+| DeepL | Lyric lines and your DeepL key, through a relay server |
+| Wikidata | Artist and producer names, to find their Korean spelling. Only when translating into Korean; you can turn it off under **Translation quality** |
+
+- API keys are stored on your computer, in Spotify's local storage, without encryption. They are sent only to the service they belong to (the DeepL key also passes through the relay), and are never included in exported files.
+- DeepL can't be called from Spotify directly, so requests go through the public Spicetify relay (`cors-proxy.spicetify.app`), which someone else runs, or through a relay you set yourself. DeepL stays off until you agree to this in the settings.
+
+## Good to know
+
+- AI services may charge you for use. Check the pricing and limits of the service you choose.
+- Google Translate uses a free web address, not the official API, so it may stop working at any time.
+- Translation quality depends on the model you choose.
+- Spicy Lyrics updates can affect how translations are shown. The automated tests use the styles and code of Spicy Lyrics 6.6.10.
 
 ## License
 
-MIT
+[MIT](LICENSE)

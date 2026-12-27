@@ -1,8 +1,8 @@
 {
-  "name": "Spicy Lyrics Korean Translation",
-  "description": "Unofficial extension that shows a Korean translation under Spicy Lyrics lyrics, using Google Translate or AI services with your own API key (Gemini, Claude, OpenAI-compatible).",
+  "name": "spicy-ko2",
+  "description": "Shows a translation under Spicy Lyrics lines (Korean, English, Japanese, Spanish, Brazilian Portuguese) with Google Translate, DeepL or AI services using your own API key. Unofficial.",
   "preview": "preview.png",
   "main": "spicy-ko2.js",
   "readme": "README.md",
-  "tags": ["lyrics", "translation", "korean", "spicy-lyrics"]
+  "tags": ["lyrics", "translation", "spicy-lyrics", "korean", "japanese"]
 }
