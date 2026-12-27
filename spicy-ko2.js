@@ -1,6 +1,6 @@
 // NAME: spicy-ko2
 // AUTHOR: spicy-ko2 contributors
-// VERSION: 1.37.0
+// VERSION: 1.37.1
 // LICENSE: MIT
 // DESCRIPTION: An unofficial extension that shows a translation under Spicy Lyrics lyrics (Korean, English, Japanese, Spanish or Portuguese). It uses Google Translate and AI engines (Gemini, Claude, OpenAI-compatible services); you can add and edit several AI engines, and each engine can hold several API keys. Supports engine priority, translation style, per-song saved translations and manual edits, re-translation, credit translation, lyric spacing, a settings window in the profile menu, and export/import. All engines are off at first, so you must turn one on in the settings window before anything is translated.
 
@@ -16,7 +16,7 @@
   }
 
   // ───────────────────────── Constants ─────────────────────────
-  const VERSION = '1.37.0'; // Must match the header VERSION
+  const VERSION = '1.37.1'; // Must match the header VERSION
   const LS_SETTINGS = 'spicy_ko2_settings';
   const LS_KEY = 'spicy_ko2_gemini_key'; // Legacy: before 2.10 the Gemini key was kept separately; moved to the per-engine store on first run
   const LS_USAGE = 'spicy_ko2_usage'; // Today's usage (this computer only, never exported)
@@ -189,7 +189,6 @@
     ['Rewritten naturally, the way a Korean song lyric would read.', '한국 노래 가사처럼 자연스럽게 바꿔 써요.'],
     ['Keeps the original words and expressions as much as possible.', '원문의 단어와 표현을 최대한 살려 옮겨요.'],
     ['You were using mode A, so the translation style was switched to “Context”', 'A 방식을 쓰고 있어서 번역 스타일을 ‘문맥’으로 바꿨어요'],
-    ['Spicy Translate: ', 'Spicy 번역: '],
     ['engine info', '엔진 정보가'],
     ['API key', 'API 키'],
     ['model name', '모델 이름이'],
@@ -273,7 +272,7 @@
     ['No response (15 s)', '응답이 없어요 (15초)'],
     ['Not an AI engine', 'AI 엔진이 아니에요'],
     ['Waiting', '대기 중'],
-    ['Spicy Translate: another lyrics-translation extension is also on. Translations may show twice, or the line spacing may be off.', 'Spicy 번역: 다른 가사 번역 확장이 같이 켜져 있어요. 번역이 두 번 보이거나 줄 간격이 어긋날 수 있어요.'],
+    ['spicy-ko2 translate: another lyrics-translation extension is also on. Translations may show twice, or the line spacing may be off.', 'spicy-ko2 translate: 다른 가사 번역 확장이 같이 켜져 있어요. 번역이 두 번 보이거나 줄 간격이 어긋날 수 있어요.'],
     ['Couldn’t translate', '번역하지 못했어요'],
     ['Translating…', '번역중…'],
     [' · ${} line couldn’t be translated', ' · $1줄은 번역하지 못함'],
@@ -836,7 +835,6 @@
     ['Rewritten naturally, the way a Korean song lyric would read.', '韓国語の歌詞のように自然に書き直します。', 'Reescrita con naturalidad, como se leería la letra de una canción coreana.', 'Reescrita com naturalidade, como se lê a letra de uma música coreana.'],
     ['Keeps the original words and expressions as much as possible.', '原文の単語や表現をできるだけそのまま生かします。', 'Conserva lo más posible las palabras y expresiones originales.', 'Mantém ao máximo as palavras e expressões originais.'],
     ['You were using mode A, so the translation style was switched to “Context”', 'A モードを使っていたため、翻訳スタイルを「文脈」に切り替えました', 'Usabas el modo A, así que el estilo de traducción cambió a “Contexto”', 'Você usava o modo A, então o estilo de tradução mudou para “Contexto”'],
-    ['Spicy Translate: ', 'Spicy 翻訳: ', 'Traducción de Spicy: ', 'Tradução do Spicy: '],
     ['Usage limit exceeded (429). Try again in a moment or add another key', '使用上限を超えました (429)。しばらくしてからもう一度試すか、別のキーを追加してください', 'Límite de uso superado (429). Inténtalo de nuevo en un momento o agrega otra clave', 'Limite de uso excedido (429). Tente de novo daqui a pouco ou adicione outra chave'],
     ['Limit exceeded', '上限超過', 'Límite superado', 'Limite excedido'],
     ['The API key is not valid (400)', 'API キーが正しくありません (400)', 'La clave de API no es válida (400)', 'A chave de API não é válida (400)'],
@@ -916,7 +914,7 @@
     ['No response (15 s)', '応答がありません (15秒)', 'Sin respuesta (15 s)', 'Sem resposta (15 s)'],
     ['Not an AI engine', 'AI エンジンではありません', 'No es un motor de IA', 'Não é um motor de IA'],
     ['Waiting', '待機中', 'En espera', 'Aguardando'],
-    ['Spicy Translate: another lyrics-translation extension is also on. Translations may show twice, or the line spacing may be off.', 'Spicy 翻訳: ほかの歌詞翻訳拡張も有効です。翻訳が二重に表示されたり、行間が崩れたりすることがあります。', 'Traducción de Spicy: hay otra extensión de traducción de letras activa. Las traducciones pueden salir dobles o el espaciado puede quedar mal.', 'Tradução do Spicy: há outra extensão de tradução de letras ligada. As traduções podem aparecer em dobro ou o espaçamento pode ficar errado.'],
+    ['spicy-ko2 translate: another lyrics-translation extension is also on. Translations may show twice, or the line spacing may be off.', 'spicy-ko2 translate: ほかの歌詞翻訳拡張も有効です。翻訳が二重に表示されたり、行間が崩れたりすることがあります。', 'spicy-ko2 translate: hay otra extensión de traducción de letras activa. Las traducciones pueden salir dobles o el espaciado puede quedar mal.', 'spicy-ko2 translate: há outra extensão de tradução de letras ligada. As traduções podem aparecer em dobro ou o espaçamento pode ficar errado.'],
     ['Couldn’t translate', '翻訳できませんでした', 'No se pudo traducir', 'Não foi possível traduzir'],
     ['Translating…', '翻訳中…', 'Traduciendo…', 'Traduzindo…'],
     [' · ${} line couldn’t be translated', ' · $1行は翻訳できませんでした', ' · $1 línea no se pudo traducir', ' · $1 linha não pôde ser traduzida'],
@@ -1645,7 +1643,7 @@
   } catch (e) { S = defaults(); }
   // Migration changes are notified once (saved right away, so not again)
   if (migNote.length) {
-    const msg = 'Spicy Translate: ' + migNote.join(' · ');
+    const msg = 'spicy-ko2 translate: ' + migNote.join(' · ');
     migNote.length = 0;
     setTimeout(() => { try { Spicetify.showNotification(ut(msg)); } catch (e) {} }, 4000);
   }
@@ -4788,7 +4786,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     if (!fresh.length) return;
     fresh.forEach(x => warnedOthers.add(x));
     try { localStorage.setItem(LS_WARNED, Array.from(warnedOthers).join(',')); } catch (e) {}
-    toast('Spicy Translate: another lyrics-translation extension is also on. Translations may show twice, or the line spacing may be off.');
+    toast('spicy-ko2 translate: another lyrics-translation extension is also on. Translations may show twice, or the line spacing may be off.');
   }
   let seatRaf = 0;
   function queueSeats(d) {

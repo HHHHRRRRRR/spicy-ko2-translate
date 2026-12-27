@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.37.1 - 2026-12-27
+
+- Notices now use the name "spicy-ko2 translate"
+
 ## 1.37.0 - 2026-12-27
 
 First public release.
