@@ -1,7 +1,7 @@
 {
   "name": "spicy-ko2",
   "description": "Shows a translation under Spicy Lyrics lines (Korean, English, Japanese, Spanish, Brazilian Portuguese) with Google Translate, DeepL or AI services using your own API key. Unofficial.",
-  "preview": "preview.png",
+  "preview": "marketplace.png",
   "main": "spicy-ko2.js",
   "readme": "README.md",
   "tags": ["lyrics", "translation", "spicy-lyrics", "korean", "japanese"]
