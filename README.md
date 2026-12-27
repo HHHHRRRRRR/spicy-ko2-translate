@@ -21,7 +21,18 @@ Unofficial; not affiliated with Spicy Lyrics, Spicetify or Spotify.
 
 ## Install
 
-You need [Spicetify](https://spicetify.app/docs/getting-started) and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) first. Download `spicy-ko2.js` from this repository, then run the commands in the folder you saved it to.
+You need [Spicetify](https://spicetify.app/docs/getting-started) and [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) first.
+
+### Marketplace
+
+1. Open [Spicetify Marketplace](https://github.com/spicetify/marketplace) in Spotify and go to **Extensions**.
+2. Search for **spicy-ko2** and install it. If it isn't listed, sort by **Newest** or scroll down: the search only covers what has been loaded.
+
+Use only one way to install. If you installed the file by hand before, remove it first (see below).
+
+### Manual
+
+Download `spicy-ko2.js` from this repository, then run the commands in the folder you saved it to.
 
 **Windows (PowerShell)**
 
@@ -39,7 +50,7 @@ spicetify config extensions spicy-ko2.js
 spicetify apply
 ```
 
-To update, replace the file and run `spicetify apply` again. To remove it:
+To update, replace the file and run `spicetify apply` again. To remove a manual install:
 
 ```bash
 spicetify config extensions spicy-ko2.js-
