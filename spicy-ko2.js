@@ -1,6 +1,6 @@
 // NAME: spicy-ko2
 // AUTHOR: spicy-ko2 contributors
-// VERSION: 1.39.1
+// VERSION: 1.39.3
 // LICENSE: MIT
 // DESCRIPTION: An unofficial extension that shows a translation under Spicy Lyrics lyrics (Korean, English, Japanese, Spanish or Portuguese). It uses Google Translate and AI engines (Gemini, Claude, OpenAI-compatible services); you can add and edit several AI engines, and each engine can hold several API keys. Supports engine priority, translation style, per-song saved translations and manual edits, re-translation, credit translation, lyric spacing, a settings window in the profile menu, and export/import. All engines are off at first, so you must turn one on in the settings window before anything is translated.
 
@@ -16,7 +16,7 @@
   }
 
   // ───────────────────────── Constants ─────────────────────────
-  const VERSION = '1.39.1'; // Must match the header VERSION
+  const VERSION = '1.39.3'; // Must match the header VERSION
   const LS_SETTINGS = 'spicy_ko2_settings';
   const LS_KEY = 'spicy_ko2_gemini_key'; // Legacy: before 2.10 the Gemini key was kept separately; moved to the per-engine store on first run
   const LS_USAGE = 'spicy_ko2_usage'; // Today's usage (this computer only, never exported)
@@ -4121,7 +4121,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
          and the same text is overlaid with an absolute ::after; out-of-flow text isn't clipped */
       visibility: hidden !important; position: relative;
       pointer-events: none;
-      transition: --sko-a 0.2s cubic-bezier(0.61, 1, 0.88, 1), transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important; transform-origin: left top;
+      transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important; transform-origin: left top;
     }
     /* Static lyrics have no line state, so no line-opacity correction */
     #SpicyLyricsPage .LyricsContainer .LyricsContent .SpicyLyricsScrollContainer[data-lyrics-type="Static"] .line > .sko-box { --sko-o: 1; }
@@ -4155,11 +4155,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     }
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer[data-sko-off] .LyricsContent .line > .sko-box.sko-box::after { opacity: 0 !important; animation: none !important; transition: opacity 0.12s ease-out !important; }
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer[data-sko-off] .LyricsContent .line > .sko-box.sko-box.sko-wait { display: none !important; }
-    /* When the line changes, the translation alpha must change with the same time and curve as Spicy's line opacity, or the past line's translation flashes.
-       (Spicy: word-synced 0.2s cubic-bezier(0.61,1,0.88,1) = default rule / sentence-synced 0.2s cubic-bezier(0.37,0,0.63,1) / fullscreen minimal 0.4s linear) */
-    #SpicyLyricsPage .LyricsContainer .LyricsContent .SpicyLyricsScrollContainer[data-lyrics-type="Line"] .line > .sko-box,
-    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.sko-ls > .sko-box { transition: --sko-a 0.2s cubic-bezier(0.37, 0, 0.63, 1), transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important; }
-    #SpicyLyricsPage#SpicyLyricsPage.SpicyRenderer.Fullscreen.MinimalLyricsMode:not(.CompactMode) .LyricsContainer .LyricsContent .line:not(.musical-line) > .sko-box { transition: --sko-a 0.4s linear, transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important; }
+    /* The box's brightness (--sko-a) has no transition of its own (1.39.2): the line's opacity already eases, and a second ease on top made the translation light up later than the romanization row */
     /* Sentence-synced (Line) / Static: doesn't read Spicy's brightness variable; fixed alpha per state, so the translation never turns white like the original even if the variable is read differently. Seen brightness = alpha x line opacity = same as word-synced */
     #SpicyLyricsPage .LyricsContainer .LyricsContent .SpicyLyricsScrollContainer:not([data-lyrics-type="Syllable"]) .line > .sko-box { --sko-a: 0.35; }
     #SpicyLyricsPage .LyricsContainer .LyricsContent .SpicyLyricsScrollContainer:not([data-lyrics-type="Syllable"]) .line.Active > .sko-box { --sko-a: min(var(--sko-acap, 0.6), calc(0.36 * var(--sko-bright-ls, 1.3))); }
@@ -4197,6 +4193,16 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line.Active > .sko-box.sko-box {
       text-shadow: 0 0 var(--sko-bl, var(--BlurAmount, 0px)) rgba(255, 255, 255, min(calc(var(--sko-a) * var(--sko-k)), calc(var(--sko-acap, 0.6) + 0.05), 1)) !important;
     }
+    /* Lighting up (1.39.3): the line's own opacity eases up from dim over 0.2s, which made the translation read as late. A line not yet sung carries --sko-lit 1.7; turning Active it falls to 1 with the line's timing and curve, so the translation is nearly at full brightness from the first frame. Not under Bloom, whose lines don't fade. It is a transition (not an animation), so switching on or re-attaching the line being sung doesn't flash */
+    @property --sko-lit { syntax: '<number>'; inherits: false; initial-value: 1; }
+    #SpicyLyricsPage#SpicyLyricsPage:not(.BloomRenderer) .LyricsContainer .LyricsContent .line.NotSung > .sko-box.sko-box { --sko-lit: 1.7; }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer:not([data-sko-off]) .LyricsContent .line.Active > .sko-box.sko-box {
+      text-shadow: 0 0 var(--sko-bl, var(--BlurAmount, 0px)) rgba(255, 255, 255, min(calc(min(calc(var(--sko-a) * var(--sko-k)), calc(var(--sko-acap, 0.6) + 0.05)) * var(--sko-lit)), 1)) !important;
+      transition: --sko-lit 0.2s cubic-bezier(0.61, 1, 0.88, 1), transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important;
+    }
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer:not([data-sko-off]) .LyricsContent .SpicyLyricsScrollContainer[data-lyrics-type="Line"] .line.Active > .sko-box.sko-box,
+    #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer:not([data-sko-off]) .LyricsContent .line.sko-ls.Active > .sko-box.sko-box { transition: --sko-lit 0.2s cubic-bezier(0.37, 0, 0.63, 1), transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important; }
+    #SpicyLyricsPage#SpicyLyricsPage.SpicyRenderer.Fullscreen.MinimalLyricsMode:not(.CompactMode) .LyricsContainer:not([data-sko-off]) .LyricsContent .line.Active:not(.musical-line) > .sko-box.sko-box { transition: --sko-lit 0.4s linear, transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important; }
     /* The loading bar (sko-wait) isn't text, so it isn't hidden */
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-box.sko-wait { visibility: visible !important; }
     #SpicyLyricsPage#SpicyLyricsPage .LyricsContainer .LyricsContent .line > .sko-box.sko-box.sko-wait { visibility: visible !important; }

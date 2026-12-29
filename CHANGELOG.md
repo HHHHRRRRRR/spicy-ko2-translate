@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.39.3 - 2026-12-29
+
+- Translation lines now light up with the lyrics as a line starts, instead of a moment later
+
 ## 1.39.1 - 2026-12-29
 
 - New option under Other: put the sidebar translate button at the bottom right. It shows while the mouse is over the sidebar lyrics
