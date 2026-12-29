@@ -97,7 +97,6 @@ This extension has no server of its own and collects no usage data. Lyrics go on
 ## Contributors
 
 - [HHHHRRRRRR](https://github.com/HHHHRRRRRR)
-- [Claude](https://claude.com) (AI, by Anthropic)
 
 ## License
 
