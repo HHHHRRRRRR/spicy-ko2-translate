@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.39.1 - 2026-12-29
+
+- New option under Other: put the sidebar translate button at the bottom right. It shows while the mouse is over the sidebar lyrics
+- The translate button no longer stays on after a translation fails or is cancelled
+
 ## 1.38.0 - 2026-12-27
 
 - Korean translations are asked to read more naturally

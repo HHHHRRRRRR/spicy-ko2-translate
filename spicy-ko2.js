@@ -1,6 +1,6 @@
 // NAME: spicy-ko2
 // AUTHOR: spicy-ko2 contributors
-// VERSION: 1.38.0
+// VERSION: 1.39.1
 // LICENSE: MIT
 // DESCRIPTION: An unofficial extension that shows a translation under Spicy Lyrics lyrics (Korean, English, Japanese, Spanish or Portuguese). It uses Google Translate and AI engines (Gemini, Claude, OpenAI-compatible services); you can add and edit several AI engines, and each engine can hold several API keys. Supports engine priority, translation style, per-song saved translations and manual edits, re-translation, credit translation, lyric spacing, a settings window in the profile menu, and export/import. All engines are off at first, so you must turn one on in the settings window before anything is translated.
 
@@ -16,7 +16,7 @@
   }
 
   // ───────────────────────── Constants ─────────────────────────
-  const VERSION = '1.38.0'; // Must match the header VERSION
+  const VERSION = '1.39.1'; // Must match the header VERSION
   const LS_SETTINGS = 'spicy_ko2_settings';
   const LS_KEY = 'spicy_ko2_gemini_key'; // Legacy: before 2.10 the Gemini key was kept separately; moved to the per-engine store on first run
   const LS_USAGE = 'spicy_ko2_usage'; // Today's usage (this computer only, never exported)
@@ -801,6 +801,7 @@
     ['Translation language', '번역 언어'],
     ['Keep translating the next songs', '다음 곡도 계속 번역'],
     ['Show saved translations right away', '저장된 번역 바로 보기'],
+    ['Sidebar button at the bottom right', '사이드바 버튼을 오른쪽 아래에'],
     ['Translation language is on this screen, interface language under Other', '번역 언어는 이 화면에서, 화면 언어는 기타에서 바꿀 수 있어요'],
     ['Save', '저장'],
     ['Translating', '번역중'],
@@ -1336,6 +1337,7 @@
     ['Translation language', '翻訳の言語', 'Idioma de traducción', 'Idioma da tradução'],
     ['Keep translating the next songs', '次の曲も続けて翻訳', 'Seguir traduciendo las próximas', 'Continuar traduzindo as próximas'],
     ['Show saved translations right away', '保存した翻訳をすぐ表示', 'Mostrar enseguida las guardadas', 'Mostrar as salvas na hora'],
+    ['Sidebar button at the bottom right', 'サイドバーのボタンを右下に', 'Botón lateral abajo a la derecha', 'Botão lateral no canto inferior'],
     ['Translation language is on this screen, interface language under Other', '翻訳の言語はこの画面、表示言語は「その他」で変えられます', 'El idioma de traducción está en esta pantalla; el de la interfaz, en “Otros”', 'O idioma da tradução fica nesta tela; o da interface, em “Outros”'],
     ['Save', '保存', 'Guardar', 'Salvar'],
     ['Translating', '翻訳中', 'Traduciendo', 'Traduzindo'],
@@ -1489,6 +1491,7 @@
       skipFill: false, // Skip ad-lib-only lines ("Yeah, yeah", "Ha, ha, ha", single words). Off (default) translates every line. The old fillTr is not read
       start: 'press', // When translation runs: 'press' = only the song the button was pressed on (default); 'always' = every next song too
       savedShow: 'auto', // Press-only mode: songs with a saved translation show it at once ('auto') or only when pressed ('press')
+      cardBR: false, // Sidebar lyrics: the translate button at the bottom right instead of in the card's button row
       nameSearch: true // Look up on Wikidata how the song's artists and producers are written in Korean (only those names are sent; words from the lyrics never are, since 1.33.0)
     };
   }
@@ -1593,6 +1596,7 @@
       nameSearch: j.nameSearch !== false,
       start: j.start === 'always' ? 'always' : 'press',
       savedShow: j.savedShow === 'press' ? 'press' : 'auto',
+      cardBR: j.cardBR === true,
       deepl: cleanDeepl(j.deepl),
       gone
     };
@@ -3970,6 +3974,9 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
   const mayTranslate = uri => !pressOnly() || pressedUri === uri; // New requests (translation, fixing untranslated lines) only for the pressed song
   const notifyUi = () => statusListeners.forEach(fn => { try { fn(); } catch (e) {} });
   let songOffUri = ''; // Song whose saved translation was just deleted: the button looks off for this song only (press = translate again); other songs translate as usual
+  // Songs whose last try ended with nothing (failed, or held because another device plays). The button looks on only while a translation is shown or can come
+  const failedSongs = new Set();
+  const nothingFor = uri => !!uri && uri === curUri && !curMap.size && !runs.has(uri) && (failedSongs.has(uri) || !usableEngines().length);
   let curUri = '';
   let curMap = new Map(); // source (normalised) → translation (current song)
   let mapUri = ''; // Song that curMap belongs to
@@ -4373,6 +4380,11 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     /* Spicy 6.5+ puts its own buttons at the bottom right (scroll to active line, Lyrics / Queue switch), so the floating button (used only without Spicy's view controls) moves to the top right; the sidebar card keeps the bottom right */
     #SpicyLyricsPage .LyricsContainer > .sko-btn { top: 1rem; bottom: auto; }
     #SpicyLyricsNPVCard #SpicyLyricsPage .LyricsContainer > .sko-btn, #SpicyLyricsNPVCard .LyricsContainer > .sko-btn { top: auto; bottom: 0.6rem; }
+    /* Spicy's "back to the line being sung" button shows in the same corner (24px in, 44px): ours steps above it meanwhile */
+    #SpicyLyricsNPVCard:has(.ScrollToActive.Visible:not(.Above)) #SpicyLyricsPage .LyricsContainer > .sko-btn { bottom: calc(24px + 44px + 8px); }
+    /* cardBR: the corner button shows only while the mouse is over the sidebar lyrics (or it has keyboard focus) */
+    #SpicyLyricsNPVCard .LyricsContainer > .sko-btn.sko-corner { opacity: 0; }
+    #SpicyLyricsNPVCard:hover .LyricsContainer > .sko-btn.sko-corner, #SpicyLyricsNPVCard .LyricsContainer > .sko-btn.sko-corner:focus-visible { opacity: 1; }
     /* The translate toggle in Spicy's view controls: Spicy's .ViewControl rules give size and shape; "on" is the white disc with the glyph cut out, like Spicy's toggles. Also covers Spicy without grouped controls */
     #SpicyLyricsPage :is(.ViewControls, .ViewSwitch) .ViewControl.sko-vc { position: relative; padding: 0; }
     #SpicyLyricsPage :is(.ViewControls, .ViewSwitch) .ViewControl.sko-vc[hidden] { display: none !important; }
@@ -5225,14 +5237,14 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         if (!posDone.has(c)) { posDone.add(c); try { if (d.defaultView.getComputedStyle(c).position === 'static') c.style.position = 'relative'; } catch (e) {} }
         try { syncDockLift(d, c); } catch (e) {}
         const page = c.closest('#SpicyLyricsPage');
-        const shownOn = enabled && songOffUri !== curUri;
+        const shownOn = enabled && songOffUri !== curUri && !nothingFor(curUri);
         const ln = langName(S.lang);
         const btnLabel = S.ui === 'ko' ? ln + (shownOn ? ' 번역 끄기' : ' 번역 켜기') : S.ui === 'ja' ? `${ln}への翻訳を${shownOn ? 'オフ' : 'オン'}にする` : S.ui === 'es' ? `${shownOn ? 'Desactivar' : 'Activar'} traducción al ${ln}` : S.ui === 'pt-BR' ? `${shownOn ? 'Desligar' : 'Ligar'} tradução para ${ln}` : `Turn ${shownOn ? 'off' : 'on'} ${ln} translation`;
         const btnWanted = showBtn;
         // Spicy 6.5+: the toggle takes a seat in Spicy's own controls and the floating button isn't used. Where: the Lyrics / Queue switch (fullscreen, Cinema View) at its far end, the sidebar card's round buttons, else the view controls row (page, PiP)
         const card = c.closest('#SpicyLyricsNPVCard');
         const swRoot = page && !card ? swRootOf(page) : null;
-        const ccRow = card ? card.querySelector('.CardControls') : null;
+        const ccRow = card && !S.cardBR ? card.querySelector('.CardControls') : null; // cardBR: the floating button, at the card's bottom right
         const vcRow = page && !card && !page.classList.contains('CardMode') ? page.querySelector('.ViewControls') : null;
         const home = swRoot ? 'sw' : ccRow ? 'cc' : vcRow ? 'vc' : '';
         const vb0 = page ? vcBtnOf.get(page) : null;
@@ -5279,6 +5291,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         btn.setAttribute('aria-pressed', String(shownOn));
         btn.setAttribute('aria-label', btnLabel); // Shown on hover by wireToggle
         btn.hidden = !btnWanted || !!home; // Seated in Spicy's own controls: the floating one is not shown
+        btn.classList.toggle('sko-corner', !!(card && S.cardBR));
         const wantSt = busy;
         let st = c.querySelector(':scope > .sko-status');
         if (wantSt && !st) {
@@ -6017,6 +6030,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     const lang = S.lang, langG = langGen; // If the translation language is changed during translation, this result is discarded
     const run = { t: Date.now(), total: todo.length, done: new Set(), todo: new Set(todo), over: false };
     runs.set(uri, run);
+    failedSongs.delete(uri);
     gen.set(uri, (gen.get(uri) || 0) + 1);
     if (uri === curUri) queueRender(); // Shows the loading bar on lines to translate right away
     let refineRec = null, refineId = '', refineLeft = false, doneMsg = '';
@@ -6137,6 +6151,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
         const t = tried.get(uri) || new Set(); remaining.forEach(x => t.add(x)); tried.set(uri, t);
       } else {
         skip.add(uri);
+        failedSongs.add(uri);
         setStatus(lastErr ? 'Error — ' + lastErr : 'Couldn’t translate', true);
         if (restore && uri === curUri && !curMap.size) { curMap = restore; mapUri = uri; } // If re-translation fails, shows the previous translation again
         if (uri === trackUri() && enabled) showFail(uri, firstWhy);
@@ -6145,6 +6160,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     } catch (e) {
       console.warn('Spicy KO', e);
       skip.add(uri);
+      if (langG === langGen) failedSongs.add(uri);
       setStatus('Error — ' + ((e && e.message) || e), true);
       errs.push(String((e && e.message) || e));
       closeEntry('fail');
@@ -6308,6 +6324,9 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     const todo = texts.filter(k => needsTranslate(k) && !curMap.has(k) && !(tr && tr.has(k)));
     if (todo.length && mayTranslate(uri) && !skip.has(uri) && !runs.has(uri) && usableEngines().length) {
       if (deviceBlocks()) { // If another device is playing, no new translation is made (stored translations were already shown). Pressing "Re-translate" in settings translates
+        const held = failedSongs.has(uri);
+        failedSongs.add(uri);
+        if (!held) ensureUi();
         if (devNoted !== uri) {
           devNoted = uri;
           failNote = { uri, until: Date.now() + 6000, text: 'Playing on another device, so no translation' };
@@ -6328,7 +6347,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     mem = mems[l]; dbRev++;
     needMemo.clear(); fillMemo.clear(); enMemo.clear(); tgtMemo.clear();
     gen.forEach((v, k) => gen.set(k, v + 1)); // A review result that was being polished is discarded
-    tried.clear(); skip.clear(); runs.clear(); leftSeen.clear();
+    tried.clear(); skip.clear(); failedSongs.clear(); runs.clear(); leftSeen.clear();
     for (const k in cool) delete cool[k];
     curMap = new Map(); mapUri = ''; kindUri = ''; kindFull = false;
     clearAll();
@@ -6338,9 +6357,20 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     schedule(0);
   }
 
+  // Pressing again after a failure tries right away: resting engines are woken, as with Re-translate
+  function forgetFail(uri) {
+    if (!failedSongs.delete(uri)) return;
+    for (const k in cool) delete cool[k];
+    devNoted = '';
+  }
+
   function onToggle() {
     if (!enabled && !usableEngines().length) return; // Does nothing if no engine is configured
-    if (enabled && songOffUri && songOffUri === trackUri()) { // The saved translation was deleted: pressing translates this song again (translation itself stays on)
+    const cur = trackUri();
+    // The button looks off for this song only (translation itself stays on): the saved translation was deleted, or nothing could be translated. Pressing tries this song again
+    if (enabled && cur && (songOffUri === cur || nothingFor(cur))) {
+      if (!usableEngines().length) return;
+      forgetFail(cur);
       songOffUri = ''; skip.delete(trackUri()); tried.delete(trackUri());
       pressedUri = trackUri();
       fastUntil = Date.now() + 10000;
@@ -6350,6 +6380,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     enabled = !enabled;
     if (enabled) {
       pressedUri = trackUri(); autoChecked = trackUri();
+      forgetFail(trackUri());
       openUntil = Date.now() + 1200;
       skip.delete(trackUri()); tried.delete(trackUri());
       fastUntil = Date.now() + 10000;
@@ -7043,6 +7074,9 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
       devSub.textContent = `Does not translate when another device, like a phone, is playing. Now: ${now}${r.here === null && onlyHere ? ' (if unknown, it translates as usual)' : ''}`;
     }
     syncers.push(syncDev);
+    const brSw = sw(S.cardBR, v => { S.cardBR = v; saveSettings(); ensureUi(); }, 'Sidebar button at the bottom right');
+    syncers.push(() => { brSw.querySelector('input').checked = S.cardBR; });
+    const brRow = h('div', { class: 'sko-r sko-brrow' }, h('span', { class: 'sko-rn' }, 'Sidebar button at the bottom right'), brSw);
     const devRow = h('div', { class: 'sko-row sko-dev' }, h('div', { class: 'sko-txt' }, h('div', { class: 'sko-name' }, 'Translate only when playing on this computer'), devSub), devSw);
 
     // Today's usage: the engine row has a status line, the edit area the details. Updates as translations come and go; rest time is recounted every few seconds
@@ -8654,6 +8688,7 @@ Check the ${L} translation (TR) of each numbered line in <review> against its or
     const goRow = (label, key, fn) => { const b = h('button', { class: 'sko-go', type: 'button', 'data-x': key }, h('span', { class: 'sko-go-n' }, label)); b.addEventListener('click', fn); return b; };
     const etcSec = h('div', { class: 'sko-col' },
       devRow,
+      brRow,
       h('div', { class: 'sko-r' }, h('span', { class: 'sko-rn' }, 'Interface language'), uiPick.sel),
       h('div', { class: 'sko-navs' }, goRow('Export lyrics', 'export', () => expBtn.click()), goRow('Import lyrics', 'import', () => impBtn.click()), goRow('Translation log', 'log', openRunLogHere)),
       fileIn, xfer,
